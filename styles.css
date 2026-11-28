@@ -242,3 +242,21 @@ details.hint summary { cursor: pointer; min-height: var(--tap); display: flex; a
 .info-strip .value { font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
 body.tv .info-strip .value { font-size: var(--fs-h3); }
 body.tv .info-strip .icon { font-size: 36px; }
+
+/* Feedback, step one: ticket actions, the message after an action, ideas and rules */
+.tk-actions { margin: var(--space-3) -22px 0 -56px; cursor: default; } /* full width of the ticket, under the tick circle too */
+.pri-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+.act-row { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
+.pri-row button, .act-row button { min-height: var(--tap); border-radius: var(--radius-pill); border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent); background: var(--surface); color: var(--ink); font-size: var(--fs-caption); font-weight: 600; padding: 0 var(--space-2); }
+.act-row button { flex: 1; font-size: 15px; }
+.pri-row button.active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.toast { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); background: var(--ink); color: var(--bg); border-radius: var(--radius); padding: var(--space-3) var(--space-4); line-height: 1.45; }
+.toast span { flex: 1 1 200px; }
+.toast button { min-height: 40px; border-radius: var(--radius-pill); border: 0; background: var(--bg); color: var(--ink); font-weight: 600; padding: 0 var(--space-4); }
+.card.tone-mum { background: var(--t-mum); } .card.tone-family { background: var(--t-family); }
+.ideabox { display: grid; gap: var(--space-2); padding: var(--space-3) 0; }
+.ideabox textarea { width: 100%; resize: none; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px var(--space-3); }
+.ideabox button { min-height: var(--tap); border-radius: var(--radius-pill); border: 0; background: var(--ink); color: var(--bg); font-weight: 650; }
+.ideabox .err { color: var(--err); }
+.tk.act.fbrow { grid-template-columns: 1fr; }
+.tk.act.fbrow .btns { grid-column: 1; }

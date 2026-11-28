@@ -164,5 +164,23 @@
     await api("/lists/" + (listId || ids[0]) + "/tasks/" + taskId, { method: "PATCH", body: { status: "completed" } });
   }
 
-  window.LifeOSTasks = { list, add, complete, parse, PRIORITIES, TAGS };
+  async function reopen(taskId, listId) {
+    const ids = await ensureLists();
+    await api("/lists/" + (listId || ids[0]) + "/tasks/" + taskId, { method: "PATCH", body: { status: "needsAction" } });
+  }
+
+  // Moves a ticket to another priority by rewriting the "!priority" marker in its notes. Returns the new notes.
+  async function setPriority(ticket, priority) {
+    if (!PRIORITIES.includes(priority)) throw new Error("Unknown priority");
+    let notes = ticket.notes || "";
+    const has = /(^|\s)!(urgent|high|medium|low)\b/i;
+    if (has.test(notes)) notes = notes.replace(has, (m, lead) => lead + "!" + priority);
+    else if (/^\s*(#|~|big\b|blocked:)/i.test(notes)) notes = "!" + priority + " " + notes.replace(/^\s+/, "");
+    else notes = "!" + priority + (notes ? "\n" + notes : "");
+    const ids = await ensureLists();
+    await api("/lists/" + (ticket.listId || ids[0]) + "/tasks/" + ticket.id, { method: "PATCH", body: { notes } });
+    return notes;
+  }
+
+  window.LifeOSTasks = { list, add, complete, reopen, setPriority, parse, PRIORITIES, TAGS };
 })();

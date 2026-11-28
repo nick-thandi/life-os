@@ -58,9 +58,53 @@
     if (waiting.length) $.list.appendChild(section("Waiting for you", "high", waiting));
     if (history.length) $.list.appendChild(section("Done by the brain", "sort", history));
   }
+  // ---- feedback: ideas, rules and muted senders ----
+  const fb = window.LifeOSFeedback;
+  const IDEA = { new: "Waiting for Nick", yes: "Nick said yes", no: "Nick said no", done: "Done" };
+  function card(title, tone) {
+    const sec = document.createElement("section");
+    sec.className = "card" + (tone ? " tone-" + tone : " tone-family");
+    sec.innerHTML = '<div class="card-head"><span class="head-text"><span class="name">' + title + "</span></span></div>";
+    const ul = document.createElement("ul"); sec.appendChild(ul);
+    return { sec, ul };
+  }
+  function line(title, sup, buttons) {
+    const li = document.createElement("li"); li.className = "tk act fbrow";
+    li.innerHTML = '<div class="what"><span class="title">' + esc(title) + "</span>" + (sup ? '<span class="sup">' + esc(sup) + "</span>" : "") + '</div><div class="btns"></div>';
+    (buttons || []).forEach(([label, fn, cls]) => { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = async () => { b.disabled = true; try { await fn(); await load(); } catch (e) { $.status.textContent = e.message; b.disabled = false; } }; li.querySelector(".btns").appendChild(b); });
+    return li;
+  }
+  async function renderFeedback() {
+    if (!fb) return;
+    let f; try { f = await fb.get(); } catch (e) { return; }
+    document.querySelectorAll(".fb").forEach((n) => n.remove());
+    const ideas = card("Suggest an improvement", "mum"); ideas.sec.classList.add("fb");
+    const form = document.createElement("li"); form.className = "ideabox";
+    form.innerHTML = '<label class="sup" for="idea">' + (f.admin ? "Ideas from the family land here for you to decide." : "Goes to Nick to decide. Nothing changes until he does.") + '</label><textarea id="idea" rows="2" maxlength="600" placeholder="Let me snooze a ticket until payday"></textarea><span class="sup err" id="idea-err"></span><button type="button" class="approve">Send idea</button>';
+    form.querySelector("button").onclick = async () => { const ta = form.querySelector("textarea"), err = form.querySelector("#idea-err"); if (!ta.value.trim()) { err.textContent = "Write the idea first."; return; } try { await fb.post({ idea: ta.value }); await load(); } catch (e) { err.textContent = e.message; } };
+    form.querySelector("textarea").oninput = () => { form.querySelector("#idea-err").textContent = ""; };
+    ideas.ul.appendChild(form);
+    f.ideas.forEach((i) => {
+      const open = i.status === "new" || i.status === "yes";
+      const btns = !f.admin ? [] : i.status === "new" ? [["Yes", () => fb.post({ decide: { id: i.id, status: "yes" } }), "approve"], ["No", () => fb.post({ decide: { id: i.id, status: "no" } })]] : i.status === "yes" ? [["Mark done", () => fb.post({ decide: { id: i.id, status: "done" } })]] : [];
+      const li = line(i.text, [f.admin ? "From " + i.from : "", fmt(i.created_at), IDEA[i.status] || i.status].filter(Boolean).join(" · "), btns);
+      if (!open) li.classList.add("done");
+      ideas.ul.appendChild(li);
+    });
+    $.list.appendChild(ideas.sec);
+    const rules = card("Rules Life OS follows", ""); rules.sec.classList.add("fb");
+    f.house_rules.forEach((r) => rules.ul.appendChild(line(r, "House rule")));
+    if (!f.house_rules.length) rules.ul.appendChild(line("No rules yet", ""));
+    $.list.appendChild(rules.sec);
+    if (f.muted.length) {
+      const m = card("Muted senders", "sort"); m.sec.classList.add("fb");
+      f.muted.forEach((x) => m.ul.appendChild(line(x.sender, "Muted after 3 marked not useful. Only for you.", [["Unmute", () => fb.post({ unmute: x.sender })]])));
+      $.list.appendChild(m.sec);
+    }
+  }
   function gate(on, msg) { $.gate.hidden = !on; $.main.hidden = on; if (msg) $.gateMsg.textContent = msg; }
   async function load() {
-    try { $.status.textContent = "Updating…"; const res = await act.list(); $.status.textContent = res.me; gate(false); render(res); }
+    try { $.status.textContent = "Updating…"; const res = await act.list(); $.status.textContent = res.me; gate(false); render(res); await renderFeedback(); }
     catch (e) { if (String(e.message).includes("not signed in")) gate(true, "Sign in with your own Google account to see what the brain did."); else $.status.textContent = "Could not update: " + e.message; }
   }
   $.signin.onclick = async () => { try { await data.signIn(); await load(); } catch (e) { $.gateMsg.textContent = "Sign-in did not complete: " + e.message; } };

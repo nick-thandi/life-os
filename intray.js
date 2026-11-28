@@ -9,6 +9,22 @@
     list: el("list"), count: el("count"), main: el("main"),
   };
   let items = [];
+  const fb = window.LifeOSFeedback;
+  let other = null;   // the other parent, for "Send to ..."
+  let toast = null;   // { text, undo } shown above the list after an action
+  let toastTimer = null;
+  function say(text, undo) {
+    toast = { text, undo };
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast = null; render(); }, 15000);
+  }
+  const PRI_LABEL = { urgent: "Urgent", high: "High", medium: "Medium", low: "Low" };
+  async function act(li, fn) {
+    li.classList.add("gone");
+    try { await fn(); } catch (e) { $.status.textContent = e.message; }
+    li.classList.remove("gone");
+    render();
+  }
 
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmtMin = (m) => (!m ? "" : m % 60 === 0 ? m / 60 + " h" : m >= 60 ? Math.floor(m / 60) + " h " + (m % 60) + " min" : m + " min");
@@ -64,6 +80,14 @@
     try { sessionStorage.setItem("lifeos.intray.hadItems", "1"); } catch (e) { /* ignore */ }
     const row = chips();
     if (row) $.list.appendChild(row);
+    if (toast) {
+      const t = document.createElement("div");
+      t.className = "toast"; t.setAttribute("role", "status");
+      t.innerHTML = "<span>" + esc(toast.text) + "</span>" + (toast.undo ? '<button type="button">Undo</button>' : "");
+      const u = t.querySelector("button"), undo = toast.undo;
+      if (u) u.onclick = async () => { u.disabled = true; toast = null; try { await undo(); } catch (e) { $.status.textContent = e.message; } await load(); };
+      $.list.appendChild(t);
+    }
     const shown = !area ? items : area === "none" ? items.filter((t) => !t.tag) : items.filter((t) => t.tag === area);
     for (const [key, label] of SECTIONS) {
       const group = shown.filter((t) => (t.priority || "") === key);
@@ -81,17 +105,41 @@
         li.className = "tk";
         li.innerHTML =
           '<button class="done" aria-label="Mark done: ' + esc(t.title) + '"></button>' +
-          '<div class="what"' + (notes ? ' role="button" tabindex="0" aria-expanded="' + isOpen + '"' : "") + '><span class="title">' + esc(t.title) + "</span>" +
+          '<div class="what" role="button" tabindex="0" aria-expanded="' + isOpen + '"><span class="title">' + esc(t.title) + "</span>" +
           (meta ? '<span class="sup">' + esc(meta) + "</span>" : "") +
           (t.blocked ? '<span class="sup blocked">Blocked: ' + esc(t.blocked) + "</span>" : "") +
-          (notes && isOpen ? '<span class="sup notes">' + notes + "</span>" : "") + "</div>" +
-          (notes ? '<span class="chev' + (isOpen ? " up" : "") + '" aria-hidden="true"></span>' : "");
+          (notes && isOpen ? '<span class="sup notes">' + notes + "</span>" : "") +
+          (isOpen && fb ? '<div class="tk-actions"><span class="sup">Priority</span><div class="pri-row">' +
+            tasks.PRIORITIES.map((p) => '<button type="button" data-pri="' + p + '"' + (t.priority === p ? ' class="active" aria-pressed="true"' : ' aria-pressed="false"') + ">" + PRI_LABEL[p] + "</button>").join("") +
+            '</div><div class="act-row">' + (other ? '<button type="button" class="send">Send to ' + esc(other.name) + "</button>" : "") + '<button type="button" class="nouse">Not useful</button></div></div>' : "") + "</div>" +
+          '<span class="chev' + (isOpen ? " up" : "") + '" aria-hidden="true"></span>';
+        li.querySelectorAll("[data-pri]").forEach((b) => { b.onclick = () => { const to = b.dataset.pri, from = t.priority || ""; if (to === from) return; act(li, async () => {
+          const before = t.notes; t.notes = await tasks.setPriority(t, to); t.priority = to;
+          fb.post({ priority: { title: t.title, notes: before, from, to } }).catch(() => {});
+          say("Moved to " + PRI_LABEL[to] + ".", async () => { if (from) await tasks.setPriority(t, from); });
+          items.sort((a, b) => tasks.PRIORITIES.indexOf(a.priority || "zz") - tasks.PRIORITIES.indexOf(b.priority || "zz"));
+          items = items.filter((x) => x.priority).concat(items.filter((x) => !x.priority));
+        }); }; });
+        const sendB = li.querySelector(".send"), noB = li.querySelector(".nouse");
+        if (sendB) sendB.onclick = () => act(li, async () => {
+          const r = await fb.post({ send: { title: t.title, notes: t.notes } });
+          await tasks.complete(t.id, t.listId); items = items.filter((x) => x.id !== t.id);
+          say("Sent to " + (r.to || other.name) + "'s in-tray.", async () => { await fb.post({ undo: r.id }); await tasks.reopen(t.id, t.listId); });
+        });
+        if (noB) noB.onclick = () => act(li, async () => {
+          const r = await fb.post({ not_useful: { title: t.title, notes: t.notes } });
+          await tasks.complete(t.id, t.listId); items = items.filter((x) => x.id !== t.id);
+          const msg = r.muted ? "Removed. That's " + r.count + " from " + r.sender + " marked not useful, so it's now muted for you."
+            : (r.protected && r.count >= 3) ? "Removed. " + r.sender + " is on the known list, so Life OS won't mute it on its own."
+            : "Removed.";
+          say(msg, async () => { await fb.post({ undo: r.id }); await tasks.reopen(t.id, t.listId); });
+        });
         li.querySelector(".done").onclick = async () => {
           li.classList.add("gone");
           try { await tasks.complete(t.id, t.listId); items = items.filter((x) => x.id !== t.id); render(); }
           catch (e) { li.classList.remove("gone"); $.status.textContent = e.message; }
         };
-        if (notes) { const w = li.querySelector(".what"); const tog = (ev) => { if (ev.target.tagName === "A") return; open.has(t.id) ? open.delete(t.id) : open.add(t.id); render(); }; w.onclick = tog; w.onkeydown = (ev) => { if (ev.key === "Enter") tog(ev); }; }
+        { const w = li.querySelector(".what"); const tog = (ev) => { if (ev.target.tagName === "A" || ev.target.closest(".tk-actions")) return; open.has(t.id) ? open.delete(t.id) : open.add(t.id); render(); }; w.onclick = tog; w.onkeydown = (ev) => { if (ev.key === "Enter") tog(ev); }; }
         ul.appendChild(li);
       }
       sec.appendChild(ul);
@@ -111,6 +159,7 @@
     try {
       $.status.textContent = "Updating…";
       items = await tasks.list();
+      if (fb && other === null) fb.get().then((f) => { other = f.other || false; render(); }).catch(() => { other = false; });
       $.status.textContent = ((await data.who()) || "This account");
       gate(false);
       render();
