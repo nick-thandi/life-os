@@ -91,7 +91,8 @@ Deno.serve(async (req) => {
     const who = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: `Bearer ${tok.access_token}` } }).then((r) => r.json());
     const email = String(who.email || "").toLowerCase();
     const allow = (Deno.env.get("CONNECT_ALLOWLIST") || "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
-    if (!email || (allow.length && !allow.includes(email))) return html(`<h1>Not a Life OS account</h1><p>${email || "This account"} is not on the family list.</p>`, 403);
+    // Fail closed: a blank allow-list lets nobody in.
+    if (!email || !allow.includes(email)) return html(`<h1>Not a Life OS account</h1><p>${email || "This account"} is not on the family list.</p>`, 403);
     let { data: acc } = await sb.from("accounts").select("id,email,label").eq("email", email).single();
     if (tok.refresh_token) {
       // First sign-in for this account (or re-consent): store the standing permission so the brain can act too.

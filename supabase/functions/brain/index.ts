@@ -133,13 +133,16 @@ type MailDecision = {
   reason?: string;
 };
 
-async function decideMail(captures: Capture[], ctx: { now: string; account: Account }, model: string) {
+// Set per run from settings.known_senders plus the family's own addresses.
+let isKnownSender = (_address: string) => true;
+
+async function decideMail(captures: Capture[], ctx: { now: string; account: Account; extra?: string }, model: string) {
   const system = `You triage a family's email for Life OS, a Getting Things Done system. For each email (sender, subject, snippet only; you cannot read the body) decide:
 - "ticket": something a parent must do or decide: a bill or renewal to act on, a form to return, a payment that failed, a school or nursery request, an appointment to book or confirm, a complaint or claim needing a reply, an order or parcel waiting to be collected (click and collect, parcel shop, locker), a missed delivery to rearrange, a bank account switch or application waiting on the person. Give a short imperative title, priority (urgent if a deadline is within 7 days or money is at risk; high if within a month; else medium), tag (home money health family career growth fun), minutes if obvious.
 - "check": a dated thing worth a reminder but no work now: a renewal date, a term date, an event announced for a future date. Give check_date (YYYY-MM-DD) = the date to start acting, and a title like "Renewal check: ..." or "School: ...".
 - "ignore": newsletters, marketing, receipts for routine purchases, delivery progress updates that need nothing done (ordered, dispatched, out for delivery, delivered), social notifications, security alerts the person has already seen, anything political or adult. When unsure, ignore; a missed email costs less than noise.
 Family: Dad (Nick), Mum (Sam), Kini (7, St Luke's school, karate, PQA), Pooks (3, Scraptoft nursery via Famly). Account: ${ctx.account.label} (${ctx.account.email}). Now: ${ctx.now}.
-Respond with JSON only, no prose: {"decisions":[...]}. For "ignore" write only {"capture_id":"...","action":"ignore"} with no reason. For ticket/check include title, priority, tag, minutes, check_date and a reason under 12 words. Include every capture_id exactly once.`;
+Respond with JSON only, no prose: {"decisions":[...]}. For "ignore" write only {"capture_id":"...","action":"ignore"} with no reason. For ticket/check include title, priority, tag, minutes, check_date and a reason under 12 words. Include every capture_id exactly once.${ctx.extra ? "\nHouse rules: " + ctx.extra : ""}`;
   const user = captures.map((c) => `- capture_id ${c.id}: from ${JSON.stringify(c.payload?.from)} | subject ${JSON.stringify(c.payload?.subject)} | ${c.payload?.date} | ${JSON.stringify(String(c.payload?.snippet || "").slice(0, 160))}`).join("\n");
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -168,9 +171,11 @@ async function applyMail(sb: SupabaseClient, token: string, account: Account, ca
   const mailLink = `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(account.email)}#all/${cap.payload?.threadId || cap.external_id}`;
   if (d.action === "ignore") { await sb.from("captures").update({ outcome: d }).eq("id", cap.id); return; } // not logged: too noisy
   if (d.action === "ticket") {
-    const title = d.title || cap.payload?.subject || "Email needs action";
+    const fromRaw = String(cap.payload?.from || "");
+    const unknown = !isKnownSender(((fromRaw.match(/<([^>]+)>/) || [, fromRaw])[1] || "").toLowerCase().trim());
+    const title = (unknown ? "⚠️ " : "") + (d.title || cap.payload?.subject || "Email needs action");
     const mk = markers({ capture_id: cap.id, action: "ticket", priority: d.priority as any, tag: d.tag as any, minutes: d.minutes });
-    const notes = `${mk}\nFrom email: ${cap.payload?.from}\n${cap.payload?.subject}\n${mailLink}`.trim();
+    const notes = `${mk}\n${unknown ? "⚠️ Sender not recognised. Check it is real before acting, and never pay from a link in the email.\n" : ""}From email: ${cap.payload?.from}\n${cap.payload?.subject}\n${mailLink}`.trim();
     if (autonomy === "suggest") { await log("suggested", `Would file from email: ${title}`, { ...d, notes }); return; }
     const listId = await ticketsListId(token);
     const task = await gapi(token, `https://tasks.googleapis.com/tasks/v1/lists/${listId}/tasks`, { method: "POST", body: JSON.stringify({ title, notes }) });
@@ -284,6 +289,9 @@ Deno.serve(async (req) => {
 
   try {
     const { data: accounts } = await sb.from("accounts").select("id,email,label,last_sync_at,last_sweep_at,sweep_enabled,scopes").eq("active", true);
+    const knownDomains: string[] = (Array.isArray(settings.known_senders) ? settings.known_senders : []).flatMap((k: any) => k.domains || []).map((d: string) => String(d).toLowerCase());
+    const own = new Set((accounts || []).map((a: any) => String(a.email).toLowerCase()));
+    isKnownSender = (address: string) => { const d = address.split("@")[1] || ""; return own.has(address) || knownDomains.some((k) => d === k || d.endsWith("." + k)); };
     for (const account of (accounts || []) as Account[]) {
       try {
         const token = await accessToken(sb, account);
@@ -357,7 +365,7 @@ Deno.serve(async (req) => {
           const now = new Date().toLocaleString("en-GB", { timeZone: tz, dateStyle: "full", timeStyle: "short" });
           let decisions: MailDecision[] = [];
           try {
-            const r = await decideMail(chunk, { now, account }, model);
+            const r = await decideMail(chunk, { now, account, extra: String(settings.triage_extra_rules || "") }, model);
             decisions = r.decisions; stats.model_calls++; stats.input_tokens += r.usage.input_tokens || 0; stats.output_tokens += r.usage.output_tokens || 0;
           } catch (e) { errors.push(`${account.email}/mail batch: ${(e as Error).message}`); continue; }
           for (const cap of chunk) {

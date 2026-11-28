@@ -55,7 +55,8 @@ Deno.serve(async (req) => {
     }
     const who = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: `Bearer ${tok.access_token}` } }).then((r) => r.json());
     const email = String(who.email || "").toLowerCase();
-    if (!email || (allow.length && !allow.includes(email))) {
+    // Fail closed: a blank allow-list lets nobody in.
+    if (!email || !allow.includes(email)) {
       return html(`<h1>Not connected</h1><p>${email || "This account"} is not on the Life OS list.</p>`, 403);
     }
     const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
