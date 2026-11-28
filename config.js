@@ -17,7 +17,7 @@ window.LIFE_OS_CONFIG = {
       calendars: ["t9k6vkci8uki806eaccu10ruek@group.calendar.google.com"] }, // Tottenham fixtures
     { id: "mum",   name: "Mum",   prefixes: ["mum", "sam"],  avatar: "🐵", calendar: "s16thandi7165@gmail.com" },
     { id: "kini",  name: "Kini",  prefixes: ["kini", "mia"], avatar: "🦄" },
-    { id: "pooks", name: "Pooks", prefixes: ["pooks"],       avatar: "🐷" },
+    { id: "pooks", name: "Pooks", prefixes: ["pooks", "summer"], avatar: "🐷" },
   ],
   familyAvatar: "🏡",
   // Words that mean several people at once, e.g. "Routine: kids' bath".
