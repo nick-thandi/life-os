@@ -35,6 +35,7 @@
     if (b2) b2.onclick = async () => { b2.disabled = true; try { await act.approve(a.id); await load(); } catch (e) { $.status.textContent = e.message; b2.disabled = false; } };
     return li;
   }
+  let showAll = false;
   function section(title, tone, list) {
     const sec = document.createElement("section");
     sec.className = "card tone-" + tone;
@@ -56,7 +57,19 @@
     const history = res.actions.filter((a) => !waiting.includes(a) && a.kind !== "noted");
     if (!waiting.length && !history.length) { const d = document.createElement("div"); d.className = "state"; d.innerHTML = "<h3>Nothing yet</h3><p>When the brain files a ticket or suggests a calendar change, it shows here with an undo.</p>"; $.list.appendChild(d); return; }
     if (waiting.length) $.list.appendChild(section("Waiting for you", "high", waiting));
-    if (history.length) $.list.appendChild(section("Done by the brain", "sort", history));
+    if (history.length) {
+      const sec = section("Done by the brain", "sort", showAll ? history : history.slice(0, 5));
+      sec.querySelector(".count").textContent = history.length;
+      if (history.length > 5) {
+        const more = document.createElement("button");
+        more.type = "button"; more.className = "more";
+        more.textContent = showAll ? "Show the latest 5" : "Show all " + history.length;
+        more.onclick = () => { showAll = !showAll; load(); };
+        sec.appendChild(more);
+      }
+      sec.classList.add("history");
+      $.list.appendChild(sec);
+    }
   }
   // ---- feedback: ideas, rules and muted senders ----
   const fb = window.LifeOSFeedback;
@@ -91,7 +104,8 @@
       if (!open) li.classList.add("done");
       ideas.ul.appendChild(li);
     });
-    $.list.appendChild(ideas.sec);
+    const hist = $.list.querySelector(".history");
+    if (hist) $.list.insertBefore(ideas.sec, hist); else $.list.appendChild(ideas.sec);
     const rules = card("Rules Life OS follows", ""); rules.sec.classList.add("fb");
     f.house_rules.forEach((r) => rules.ul.appendChild(line(r, "House rule")));
     if (!f.house_rules.length) rules.ul.appendChild(line("No rules yet", ""));
