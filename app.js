@@ -69,16 +69,17 @@
         else if (head.toLowerCase() === "family") { t = m[2]; }
       }
     } else if (cfg.routinePrefixes.some((r) => t.toLowerCase().startsWith(r))) routine = true;
+    // A group word first ("Routine: kids' bath" is both children), so that anyone named after it is added too.
+    if (!ids.length) {
+      const g = Object.keys(cfg.groups || {}).find((k) => new RegExp("^" + k + "\\b", "i").test(t));
+      if (g) ids = cfg.groups[g].slice();
+    }
     // Others named in the text: "with Dad", "+ Pooks".
     for (const p of cfg.people) {
       if (ids.includes(p.id)) continue;
       if (ids.length && p.prefixes.some((pre) => new RegExp("(with|\\+|and|&)\\s+" + pre + "(\\b|'s)", "i").test(t))) ids.push(p.id);
     }
-    if (!ids.length) {
-      const g = Object.keys(cfg.groups || {}).find((k) => new RegExp("^" + k + "\\b", "i").test(t));
-      if (g) ids = cfg.groups[g].slice();
-      else if (e.owner) ids = [e.owner];
-    }
+    if (!ids.length && e.owner) ids = [e.owner];
     let detail = "";
     const d = t.match(/^(.*?)\s*\((.+)\)\s*$/);
     if (d && d[1]) { t = d[1]; detail = d[2]; }
