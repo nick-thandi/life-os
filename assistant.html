@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>Life OS · Ask</title>
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-180.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+  <script src="theme.js"></script>
+</head>
+<body>
+  <header class="top">
+    <h1>Ask</h1>
+    <div class="status"><span id="status">Tell Life OS in your own words</span><button type="button" id="reset" hidden>Start again</button></div>
+  </header>
+
+  <section class="gate" id="gate" hidden>
+    <h2>Life OS</h2>
+    <p id="gate-message">Sign in with your own Google account to use the assistant.</p>
+    <button id="signin">Sign in with Google</button>
+  </section>
+
+  <main id="main">
+    <div class="chat" id="chat" aria-live="polite"></div>
+  </main>
+
+  <form class="add" id="ask-form">
+    <label for="ask-input" class="sr-only">Your message</label>
+    <textarea id="ask-input" rows="1" placeholder="Parents' evening Thu 10 Dec at 4pm" autocomplete="off" enterkeyhint="send"></textarea>
+    <button type="button" id="mic" aria-label="Say it instead">🎤</button>
+    <button type="submit" class="go" id="send">Send</button>
+  </form>
+  <nav class="bottom-nav" aria-label="Life OS"><a href="index.html">Today</a><a href="intray.html">In-tray</a><a class="active" href="assistant.html" aria-current="page">Ask</a><a href="activity.html">Activity</a></nav>
+
+  <script src="config.js"></script>
+  <script src="data/calendar.js"></script>
+  <script src="assistant.js"></script>
+</body>
+</html>

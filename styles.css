@@ -261,3 +261,16 @@ body.tv .info-strip .icon { font-size: 36px; }
 .tk.act.fbrow { grid-template-columns: 1fr; }
 .tk.act.fbrow .btns { grid-column: 1; }
 .card .more { width: 100%; min-height: var(--tap); margin: 0 0 var(--space-3); border-radius: var(--radius-pill); border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent); background: var(--surface); color: var(--ink); font-weight: 600; }
+
+/* Ask: the assistant. Four tabs in the bottom bar. */
+.bottom-nav { grid-template-columns: repeat(4, 1fr); gap: var(--space-1); padding-left: var(--space-2); padding-right: var(--space-2); }
+@media (min-width: 768px) { .bottom-nav { grid-template-columns: repeat(4, auto); } }
+.chat { display: grid; gap: var(--space-3); }
+.msg { max-width: 88%; padding: var(--space-3) var(--space-4); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.msg.me { justify-self: end; background: var(--ink); color: var(--bg); border-bottom-right-radius: 6px; }
+.msg.os { justify-self: start; background: var(--surface-2); border-bottom-left-radius: 6px; }
+.msg.thinking { color: var(--ink-2); }
+.msg .did { display: block; margin-top: var(--space-2); font-size: var(--fs-caption); color: var(--ok); font-weight: 600; }
+.starters { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
+.starters button { min-height: var(--tap); text-align: left; border-radius: var(--radius-pill); border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 6px var(--space-4); }
+details.hint p { margin: 0 0 var(--space-2); }
