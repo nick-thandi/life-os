@@ -7,6 +7,8 @@
 //   POST {send:{title,notes}}               -> puts the ticket in the other parent's Tickets list
 //   POST {undo:id}                          -> takes back a not_useful or a send
 //   POST {unmute:sender} · {idea:text} · {decide:{id,status,reply}} (admin only)
+//   POST {trust:{notes}}                    -> adds the ticket's sender (its organisation's domain) to the recognised list; either parent
+//   POST {untrust:domain}                   -> takes a sender added that way off the list
 // A sender on the known list, or one of the family's own addresses, is never muted automatically.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -14,6 +16,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 const ALLOWED_ORIGINS = ["https://nick-thandi.github.io", "http://localhost:8765"];
 const NAMES: Record<string, string> = { dad: "Nick", mum: "Sam" };
 const MUTE_AFTER = 3;
+// Mail services anyone can sign up to: trusting the whole domain would trust everybody on it.
+const PERSONAL = ["gmail.com", "googlemail.com", "hotmail.com", "hotmail.co.uk", "outlook.com", "live.com", "live.co.uk", "msn.com", "yahoo.com", "yahoo.co.uk", "icloud.com", "me.com", "aol.com", "btinternet.com", "sky.com", "virginmedia.com", "ntlworld.com", "talktalk.net", "protonmail.com", "proton.me", "gmx.com", "mail.com"];
 function cors(req: Request) {
   const o = req.headers.get("Origin") || "";
   return { "Access-Control-Allow-Origin": ALLOWED_ORIGINS.includes(o) ? o : ALLOWED_ORIGINS[0], "Access-Control-Allow-Headers": "authorization, content-type", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Vary": "Origin" };
@@ -79,7 +83,9 @@ Deno.serve(async (req) => {
     if (!admin) q = q.eq("account_id", me.id);
     const { data: ideas } = await q;
     const label = (id: string) => (accounts || []).find((a: any) => a.id === id)?.label || "";
-    return json(req, { me: email, label: me.label, other, admin, house_rules: String(hr?.value || "").split(/(?<=\.)\s+/).filter(Boolean), muted: muted || [], ideas: (ideas || []).map((i: any) => ({ id: i.id, text: i.text, status: i.status, reply: i.reply, created_at: i.created_at, from: NAMES[label(i.account_id)] || label(i.account_id), mine: i.account_id === me.id })) });
+    const { data: ksAll } = await sb.from("settings").select("value").eq("key", "known_senders").single();
+    const trusted = (Array.isArray(ksAll?.value) ? ksAll!.value : []).filter((k: any) => k.trusted_by).map((k: any) => ({ domain: (k.domains || [])[0], by: NAMES[k.trusted_by] || k.trusted_by, at: k.trusted_at }));
+    return json(req, { me: email, label: me.label, other, admin, trusted, house_rules: String(hr?.value || "").split(/(?<=\.)\s+/).filter(Boolean), muted: muted || [], ideas: (ideas || []).map((i: any) => ({ id: i.id, text: i.text, status: i.status, reply: i.reply, created_at: i.created_at, from: NAMES[label(i.account_id)] || label(i.account_id), mine: i.account_id === me.id })) });
   }
 
   let body: any;
@@ -135,6 +141,29 @@ Deno.serve(async (req) => {
       if ((count || 0) < MUTE_AFTER) { await sb.from("muted_senders").delete().eq("account_id", me.id).eq("sender", f.sender); await compile(sb); }
     }
     return json(req, { ok: true });
+  }
+  if (body.trust || body.untrust) {
+    const { data: ks } = await sb.from("settings").select("value").eq("key", "known_senders").single();
+    const list: any[] = Array.isArray(ks?.value) ? ks!.value : [];
+    const fam = (accounts || []).find((a: any) => a.label === "family") || me;
+    if (body.untrust) {
+      const domain = clean(body.untrust, 120).toLowerCase();
+      const next = list.filter((k: any) => !(k.trusted_by && (k.domains || [])[0] === domain));
+      if (next.length === list.length) return json(req, { error: "That sender was not added from the app." }, 400);
+      await sb.from("settings").update({ value: next }).eq("key", "known_senders");
+      await sb.from("actions").insert({ account_id: fam.id, kind: "noted", summary: `No longer trusted: ${domain} (removed by ${NAMES[me.label] || me.label})`, details: { source: "trust" } });
+      return json(req, { ok: true });
+    }
+    const sender = senderOf(body.trust.notes), domain = (sender.split("@")[1] || "").replace(/[^a-z0-9.-]/g, "");
+    if (!/^[^@\s]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(sender) || !domain) return json(req, { error: "This ticket does not carry the sender's address, so it cannot be trusted from here." }, 400);
+    if (PERSONAL.includes(domain)) return json(req, { error: `${sender} is a personal address on ${domain}. Life OS can only trust an organisation's own domain for now, not one address on a public mail service.` }, 400);
+    if (!body.trust.confirm) return json(req, { sender, domain, needs_confirm: true });
+    if (!list.some((k: any) => (k.domains || []).map((d: string) => String(d).toLowerCase()).some((d: string) => domain === d || domain.endsWith("." + d)))) {
+      list.push({ name: domain, domains: [domain], trusted_by: me.label, trusted_at: new Date().toISOString() });
+      await sb.from("settings").update({ value: list }).eq("key", "known_senders");
+      await sb.from("actions").insert({ account_id: fam.id, kind: "noted", summary: `Trusted sender: ${domain} (added by ${NAMES[me.label] || me.label})`, details: { source: "trust", from: sender } });
+    }
+    return json(req, { ok: true, sender, domain });
   }
   if (body.unmute) {
     const sender = clean(body.unmute, 200).toLowerCase();

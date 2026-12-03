@@ -117,6 +117,11 @@
       n.ul.appendChild(line(pj.devices ? "On for " + pj.devices + (pj.devices === 1 ? " device" : " devices") : "Not on for you yet", pj.devices ? (pj.times ? "Morning brief " + pj.times.morning + ", evening " + pj.times.evening + ". Urgent things as they happen." : "") : "Open Today on your phone and tap Turn on."));
       $.list.appendChild(n.sec);
     } catch (e) { /* notifications are optional */ }
+    if ((f.trusted || []).length) {
+      const tr = card("Trusted senders", "sort"); tr.sec.classList.add("fb");
+      f.trusted.forEach((x) => tr.ul.appendChild(line(x.domain, "Added by " + x.by + " on " + fmt(x.at) + ". Its emails are treated like any known sender.", [["Remove", () => fb.post({ untrust: x.domain })]])));
+      $.list.appendChild(tr.sec);
+    }
     if (f.muted.length) {
       const m = card("Muted senders", "sort"); m.sec.classList.add("fb");
       f.muted.forEach((x) => m.ul.appendChild(line(x.sender, "Muted after 3 marked not useful. Only for you.", [["Unmute", () => fb.post({ unmute: x.sender })]])));

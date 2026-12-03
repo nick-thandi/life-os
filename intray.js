@@ -113,7 +113,8 @@
           (notes && isOpen ? '<span class="sup notes">' + notes + "</span>" : "") +
           (isOpen && fb ? '<div class="tk-actions"><span class="sup">Priority</span><div class="pri-row">' +
             tasks.PRIORITIES.map((p) => '<button type="button" data-pri="' + p + '"' + (t.priority === p ? ' class="active" aria-pressed="true"' : ' aria-pressed="false"') + ">" + PRI_LABEL[p] + "</button>").join("") +
-            '</div><div class="act-row">' + (other ? '<button type="button" class="send">Send to ' + esc(other.name) + "</button>" : "") + '<button type="button" class="nouse">Not useful</button></div></div>' : "") + "</div>" +
+            '</div><div class="act-row">' + (other ? '<button type="button" class="send">Send to ' + esc(other.name) + "</button>" : "") + '<button type="button" class="nouse">Not useful</button></div>' +
+            (/Sender not recognised/.test(t.notes || "") ? '<div class="act-row"><button type="button" class="trust">Trust this sender</button></div><span class="sup trust-note"></span>' : "") + "</div>" : "") + "</div>" +
           '<span class="chev' + (isOpen ? " up" : "") + '" aria-hidden="true"></span>';
         li.querySelectorAll("[data-pri]").forEach((b) => { b.onclick = () => { const to = b.dataset.pri, from = t.priority || ""; if (to === from) return; act(li, async () => {
           const before = t.notes; t.notes = await tasks.setPriority(t, to); t.priority = to;
@@ -122,6 +123,18 @@
           items.sort((a, b) => tasks.PRIORITIES.indexOf(a.priority || "zz") - tasks.PRIORITIES.indexOf(b.priority || "zz"));
           items = items.filter((x) => x.priority).concat(items.filter((x) => !x.priority));
         }); }; });
+        const trustB = li.querySelector(".trust");
+        // Two taps: the first shows exactly which organisation will be trusted, the second does it.
+        if (trustB) trustB.onclick = async () => {
+          const note = li.querySelector(".trust-note");
+          trustB.disabled = true;
+          try {
+            const r = await fb.post({ trust: { notes: t.notes, confirm: !!trustB.dataset.sure } });
+            if (r.needs_confirm) { trustB.dataset.sure = "1"; trustB.textContent = "Yes, trust " + r.domain; note.textContent = "This email came from " + r.sender + ". Trusting " + r.domain + " means its future emails are read in full, can go straight on the calendar and carry no warning. Check the spelling of the name before you confirm."; }
+            else { say("Trusted " + r.domain + ". Its next emails are treated like any known sender. Remove it under More.", async () => { await fb.post({ untrust: r.domain }); }); render(); return; }
+          } catch (e) { note.textContent = e.message; }
+          trustB.disabled = false;
+        };
         const sendB = li.querySelector(".send"), noB = li.querySelector(".nouse");
         if (sendB) sendB.onclick = () => act(li, async () => {
           const r = await fb.post({ send: { title: t.title, notes: t.notes } });
