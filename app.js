@@ -21,6 +21,9 @@
   let viewDate = startOfDay(new Date());
   let events = [];      // family calendar
   let ownEvents = [];   // signed-in person's own calendar
+  let tasks = [];       // calendar tasks (things with a tick), from the daily function
+  const daily = window.LifeOSDaily;
+  const taskFor = (e) => tasks.find((t) => t.event_id && t.event_id === e.id);
   let view = "family"; // single view: every person is a card; tap your own for your day
   let refreshTimer = null;
 
@@ -99,7 +102,8 @@
   // One row, used by every card: time, title, optional supporting line, and who is involved.
   function row(e, now, forId) {
     const p = parse(e), st = state(e, now);
-    const sup = [p.detail, e.location].filter(Boolean).join(" · ");
+    const task = taskFor(e);
+    const sup = [p.detail, e.location, task ? taskMeta(task) : ""].filter(Boolean).join(" · ");
     const showWho = forId === "all" ? true : p.ids.length > 1 || p.ids[0] === "family";
     const li = document.createElement("li");
     li.className = "ev " + st;
@@ -107,7 +111,105 @@
       '<span class="what"><span class="title">' + esc(p.what) + (st === "now" ? ' <span class="badge">Now</span>' : "") + "</span>" +
       (sup ? '<span class="sup">' + esc(sup) + "</span>" : "") + "</span>" +
       (showWho ? avatars(p.ids) : "");
+    if (task) {
+      li.classList.add("task");
+      if (task.status === "done") li.classList.add("ticked");
+      if (!tv) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tick" + (task.status === "done" ? " on" : "");
+        b.setAttribute("aria-label", (task.status === "done" ? "Mark as not done: " : "Mark as done: ") + p.what);
+        b.onclick = (ev) => { ev.stopPropagation(); act(task.status === "done" ? "reopen" : "done", task, b); };
+        li.appendChild(b);
+      }
+    }
     return li;
+  }
+
+  // ---------- calendar tasks: tick, chase, move, pin ----------
+  function fmtWhen(iso) {
+    const d = new Date(iso), now = new Date();
+    const day = sameDay(d, now) ? "today" : sameDay(d, new Date(now.getTime() + 86400000)) ? "tomorrow" : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: cfg.timeZone });
+    const t = fmtTime(d);
+    return t === "23:59" ? day : day + " " + t;
+  }
+  function taskMeta(t) {
+    const bits = [];
+    if (t.moves) bits.push(t.moves === 1 ? "Moved once" : t.moves === 2 ? "Moved twice" : "Moved " + t.moves + " times");
+    if (t.due) bits.push("Due " + fmtWhen(t.due));
+    return bits.join(" · ");
+  }
+  const WHY = { no_time: "No time left before the deadline", moved_twice: "Moved twice", handed_over: "Could not be done as planned, so it has changed hands", missed: "Deadline passed and not ticked" };
+  async function act(kind, t, btn) {
+    try {
+      if (btn) btn.disabled = true;
+      const r = await daily[kind](t.id);
+      if (kind === "move") $.status.textContent = r.moved ? "Moved to " + fmtWhen(r.start) : "No free time left. It is pinned at the top for you both.";
+      await load();
+    } catch (e) {
+      $.status.textContent = "Could not save: " + e.message;
+      if (btn) btn.disabled = false;
+    }
+  }
+  function taskButton(label, cls, fn) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = cls; b.textContent = label;
+    b.onclick = () => fn(b);
+    return b;
+  }
+  // "Not doing this" asks once more on the same button, so a slip of the thumb changes nothing.
+  function dropButton(t) {
+    return taskButton("Not doing this", "", (b) => { if (b.dataset.sure) act("drop", t, b); else { b.dataset.sure = "1"; b.textContent = "Tap again to confirm"; } });
+  }
+  function taskCards(now) {
+    if (!sameDay(viewDate, now) || !tasks.length) return null;
+    const open = tasks.filter((t) => t.status === "open");
+    const pinned = open.filter((t) => t.pinned);
+    const late = open.filter((t) => !t.pinned && t.end && new Date(t.end) < now);
+    const moved = open.filter((t) => !t.pinned && t.moved_at && now - new Date(t.moved_at) < 18 * 3600000 && new Date(t.end) >= now);
+    if (!pinned.length && !late.length && !moved.length) return null;
+    const wrap = document.createElement("div");
+    wrap.className = "task-cards";
+    const who = (t) => nameOf(t.owner) + ": ";
+    for (const t of pinned) {
+      const c = document.createElement("section");
+      c.className = "task-card urgent";
+      c.innerHTML = "<strong>" + esc(WHY[t.reason] || "Needs one of you") + "</strong><span class='t'>" + esc(who(t) + t.title) + "</span>" +
+        "<span class='sup'>" + esc([t.start ? "Now set for " + fmtWhen(t.start) : "Not on the calendar yet", t.due ? "due " + fmtWhen(t.due) : "", "shown on both phones until one of you deals with it"].filter(Boolean).join(" · ")) + "</span>";
+      if (!tv) {
+        const btns = document.createElement("div"); btns.className = "btns";
+        btns.appendChild(taskButton("Done", "primary", (b) => act("done", t, b)));
+        btns.appendChild(taskButton(t.start ? "Move it" : "Find a time", "", (b) => act("move", t, b)));
+        btns.appendChild(dropButton(t));
+        c.appendChild(btns);
+      }
+      wrap.appendChild(c);
+    }
+    if (late.length) {
+      const c = document.createElement("section");
+      c.className = "task-card late";
+      c.innerHTML = "<strong>Not ticked</strong><span class='sup'>Tick what is done. Anything left moves by itself overnight.</span>";
+      for (const t of late) {
+        const r = document.createElement("div"); r.className = "line";
+        r.innerHTML = "<span class='t'>" + esc(who(t) + t.title) + "</span><span class='sup'>" + esc(["Was " + fmtWhen(t.start), taskMeta(t)].filter(Boolean).join(" · ")) + "</span>";
+        if (!tv) {
+          const btns = document.createElement("div"); btns.className = "btns";
+          btns.appendChild(taskButton("Done", "primary", (b) => act("done", t, b)));
+          btns.appendChild(taskButton("Move it", "", (b) => act("move", t, b)));
+          btns.appendChild(dropButton(t));
+          r.appendChild(btns);
+        }
+        c.appendChild(r);
+      }
+      wrap.appendChild(c);
+    }
+    if (moved.length) {
+      const c = document.createElement("section");
+      c.className = "task-card moved";
+      c.innerHTML = "<strong>Moved</strong>" + moved.map((t) => "<span class='sup'>" + esc(who(t) + t.title + ": now " + fmtWhen(t.start) + (taskMeta(t) ? " · " + taskMeta(t) : "")) + "</span>").join("");
+      wrap.appendChild(c);
+    }
+    return wrap;
   }
   function state(e, now) {
     if (e.allDay) return "allday";
@@ -160,6 +262,8 @@
     renderViewSwitch();
     $.board.innerHTML = "";
     $.board.className = "board view-" + view;
+    const tc = taskCards(now);
+    if (tc) $.board.appendChild(tc);
     const notes = dayNotes();
     if (notes) $.board.appendChild(notes);
 
@@ -252,8 +356,9 @@
   async function load() {
     try {
       $.status.textContent = "Updating…";
-      const [fam, own] = await Promise.all([data.eventsForDay(viewDate), data.peopleEventsForDay(viewDate)]);
-      events = fam; ownEvents = own;
+      const [fam, own, tk] = await Promise.all([data.eventsForDay(viewDate), data.peopleEventsForDay(viewDate),
+        daily && data.mode() === "google" || window.__lifeosTestTasks ? daily.list().then((r) => r.tasks || []).catch(() => tasks) : Promise.resolve([])]);
+      events = fam; ownEvents = own; tasks = tk;
       events.sort((a, b) => (a.allDay === b.allDay ? a.start - b.start : a.allDay ? -1 : 1));
       $.status.textContent = data.mode() === "demo" ? "Demo data" : "Updated " + fmtTime(new Date());
       showGate(false);

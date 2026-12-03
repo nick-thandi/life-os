@@ -17,7 +17,7 @@ type Account = { id: string; email: string; label: string; last_sync_at: string 
 type Capture = { id: string; account_id: string; source: string; external_id: string; text: string; payload: any };
 type Decision = {
   capture_id: string;
-  action: "ticket" | "event" | "skip" | "ask";
+  action: "ticket" | "event" | "task" | "skip" | "ask";
   title?: string;
   priority?: "urgent" | "high" | "medium" | "low" | "";
   tag?: "home" | "money" | "health" | "family" | "career" | "growth" | "fun" | "";
@@ -25,8 +25,19 @@ type Decision = {
   big?: boolean;
   blocked?: string;
   event?: { start: string; end: string; all_day: boolean; calendar: "family" | "own"; person?: string };
+  task?: { owner?: string; minutes?: number; due?: string; start_hint?: string };
   reason?: string;
 };
+
+// A dated thing to do goes on the calendar through the daily function, which finds free time,
+// respects the protected entries and keeps chasing it until it is ticked.
+async function placeTask(p: Record<string, unknown>) {
+  const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/daily`, { method: "POST", headers: { Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`, "Content-Type": "application/json" }, body: JSON.stringify({ place: p }) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || j.error) throw new Error(`daily: ${j.error || res.status}`);
+  return j as { placed: boolean; said?: string; owner?: string };
+}
+const ownerOf = (v: unknown, account: Account) => (v === "mum" || v === "dad" ? v : account.label === "mum" ? "mum" : "dad");
 
 const PRIORITIES = ["urgent", "high", "medium", "low"];
 const TAGS = ["home", "money", "health", "family", "career", "growth", "fun"];
@@ -124,8 +135,13 @@ async function fetchMail(token: string, id: string): Promise<Mail> {
 
 type MailDecision = {
   capture_id: string;
-  action: "ticket" | "check" | "ignore";
+  action: "ticket" | "task" | "check" | "ignore";
   title?: string;
+  owner?: string;        // task: "dad" | "mum"
+  due?: string;          // task: UK local deadline or event time, YYYY-MM-DDTHH:MM or YYYY-MM-DD
+  start_hint?: string;   // task: UK local time to do it
+  check_time?: string;   // check: HH:MM if the thing has a clock time
+  check_minutes?: number;
   priority?: string;
   tag?: string;
   minutes?: number;
@@ -138,11 +154,12 @@ let isKnownSender = (_address: string) => true;
 
 async function decideMail(captures: Capture[], ctx: { now: string; account: Account; extra?: string }, model: string) {
   const system = `You triage a family's email for Life OS, a Getting Things Done system. For each email (sender, subject, snippet only; you cannot read the body) decide:
-- "ticket": something a parent must do or decide: a bill or renewal to act on, a form to return, a payment that failed, a school or nursery request, an appointment to book or confirm, a complaint or claim needing a reply, an order or parcel waiting to be collected (click and collect, parcel shop, locker), a missed delivery to rearrange, a bank account switch or application waiting on the person. Give a short imperative title, priority (urgent if a deadline is within 7 days or money is at risk; high if within a month; else medium), tag (home money health family career growth fun), minutes if obvious.
-- "check": a dated thing worth a reminder but no work now: a renewal date, a term date, an event announced for a future date. Give check_date (YYYY-MM-DD) = the date to start acting, and a title like "Renewal check: ..." or "School: ...".
+- "task": something a parent must do or get ready that has a date: bring, pack or wear something for a dated school or nursery day; pay, return or reply to something by a stated date. The calendar is what the family follows each day, so dated work goes there, not in the in-tray. Give a short imperative title, owner ("mum" for getting the children's things ready for school or nursery, because Dad does the school runs; otherwise the parent this mailbox belongs to), minutes, due (UK local, YYYY-MM-DDTHH:MM of the event or deadline, or YYYY-MM-DD if no time is given) and start_hint (UK local YYYY-MM-DDTHH:MM to do it: getting things ready goes on the evening before at 19:30; a payment or form goes at 12:30 on a weekday at least two days before the deadline when there is room; never the deadline moment itself).
+- "ticket": something a parent must do or decide that has no date: a bill or renewal to act on, a form to return, a payment that failed, a school or nursery request, an appointment to book or confirm, a complaint or claim needing a reply, an order or parcel waiting to be collected (click and collect, parcel shop, locker), a missed delivery to rearrange, a bank account switch or application waiting on the person. Give a short imperative title, priority (urgent if a deadline is within 7 days or money is at risk; high if within a month; else medium), tag (home money health family career growth fun), minutes if obvious.
+- "check": a dated thing to know about or attend, with no work to do beforehand: a term date, an event announced for a future date, a renewal date. Give check_date (YYYY-MM-DD), check_time (HH:MM, only if a clock time is stated) and check_minutes, and a title that starts with who it is for and a colon ("Kini: Rocksteady concert", "Mum and Dad: parents' evening", "Family: school closed"), or "Renewal check: ..." for renewals. If it also needs something prepared, use "task" for the preparation in a separate decision only when the email is clearly about the preparation; otherwise choose the one that matters most.
 - "ignore": newsletters, marketing, receipts for routine purchases, delivery progress updates that need nothing done (ordered, dispatched, out for delivery, delivered), social notifications, security alerts the person has already seen, anything political or adult. When unsure, ignore; a missed email costs less than noise.
 Family: Dad (Nick), Mum (Sam), Kini (7, St Luke's school, karate, PQA), Pooks (3, Scraptoft nursery via Famly). Account: ${ctx.account.label} (${ctx.account.email}). Now: ${ctx.now}.
-Respond with JSON only, no prose: {"decisions":[...]}. For "ignore" write only {"capture_id":"...","action":"ignore"} with no reason. For ticket/check include title, priority, tag, minutes, check_date and a reason under 12 words. Include every capture_id exactly once.${ctx.extra ? "\nHouse rules: " + ctx.extra : ""}`;
+Respond with JSON only, no prose: {"decisions":[...]}. For "ignore" write only {"capture_id":"...","action":"ignore"} with no reason. For ticket/task/check include title, the fields named above, priority, tag, minutes and a reason under 12 words. Include every capture_id exactly once.${ctx.extra ? "\nHouse rules: " + ctx.extra : ""}`;
   const user = captures.map((c) => `- capture_id ${c.id}: from ${JSON.stringify(c.payload?.from)} | subject ${JSON.stringify(c.payload?.subject)} | ${c.payload?.date} | ${JSON.stringify(String(c.payload?.snippet || "").slice(0, 160))}`).join("\n");
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -165,14 +182,24 @@ async function ticketsListId(token: string): Promise<string> {
 }
 
 async function applyMail(sb: SupabaseClient, token: string, account: Account, cap: Capture, d: MailDecision, autonomy: string, familyCalendar: string) {
+  // deno-lint-ignore no-param-reassign
+  d = { ...d };
   const log = async (kind: string, summary: string, details: any, undo: any = null) => {
     await sb.from("actions").insert({ account_id: account.id, capture_id: cap.id, kind, summary, details, undo });
   };
   const mailLink = `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(account.email)}#all/${cap.payload?.threadId || cap.external_id}`;
   if (d.action === "ignore") { await sb.from("captures").update({ outcome: d }).eq("id", cap.id); return; } // not logged: too noisy
+  const fromRaw = String(cap.payload?.from || "");
+  const unknown = !isKnownSender(((fromRaw.match(/<([^>]+)>/) || [, fromRaw])[1] || "").toLowerCase().trim());
+  // Only senders we recognise may put anything straight on the calendar; the rest stay tickets with a warning.
+  if ((d.action === "task" || d.action === "check") && (unknown || autonomy === "suggest")) d = { ...d, action: "ticket", title: `${d.title || cap.payload?.subject}${d.due || d.check_date ? " (" + String(d.due || d.check_date).replace("T", " ") + ")" : ""}` };
+  if (d.action === "task") {
+    const title = d.title || cap.payload?.subject || "Email needs action";
+    const r = await placeTask({ title, owner: ownerOf(d.owner, account), minutes: d.minutes, due: d.due, start_hint: d.start_hint, source: "email", link: mailLink, note: `From email: ${cap.payload?.from} · ${cap.payload?.subject}` });
+    await sb.from("captures").update({ outcome: { ...d, placed: r.placed, said: r.said || null } }).eq("id", cap.id);
+    return; // the daily function logs what it put on the calendar (with Undo), or that it found no time
+  }
   if (d.action === "ticket") {
-    const fromRaw = String(cap.payload?.from || "");
-    const unknown = !isKnownSender(((fromRaw.match(/<([^>]+)>/) || [, fromRaw])[1] || "").toLowerCase().trim());
     const title = (unknown ? "⚠️ " : "") + (d.title || cap.payload?.subject || "Email needs action");
     const mk = markers({ capture_id: cap.id, action: "ticket", priority: d.priority as any, tag: d.tag as any, minutes: d.minutes });
     const notes = `${mk}\n${unknown ? "⚠️ Sender not recognised. Check it is real before acting, and never pay from a link in the email.\n" : ""}From email: ${cap.payload?.from}\n${cap.payload?.subject}\n${mailLink}`.trim();
@@ -185,9 +212,16 @@ async function applyMail(sb: SupabaseClient, token: string, account: Account, ca
   }
   if (d.action === "check" && d.check_date) {
     const title = d.title || `Check: ${cap.payload?.subject}`;
-    const body = { summary: title, description: `From email: ${cap.payload?.from}\n${cap.payload?.subject}\n${mailLink}\n(Created by Life OS)`, start: { date: d.check_date }, end: { date: d.check_date }, transparency: "transparent" };
+    const body: any = { summary: title, description: `From email: ${cap.payload?.from}\n${cap.payload?.subject}\n${mailLink}\n(Created by Life OS)`, start: { date: d.check_date }, end: { date: d.check_date }, transparency: "transparent" };
     // end date for all-day events is exclusive
     const endD = new Date(d.check_date + "T00:00:00Z"); endD.setUTCDate(endD.getUTCDate() + 1); body.end = { date: endD.toISOString().slice(0, 10) };
+    if (/^\d{2}:\d{2}$/.test(d.check_time || "")) {
+      const mins = Math.min(600, Math.max(15, Number(d.check_minutes) || 60));
+      const [hh, mm] = d.check_time!.split(":").map(Number);
+      const endMin = Math.min(23 * 60 + 59, hh * 60 + mm + mins), pad = (n: number) => String(n).padStart(2, "0");
+      body.start = { dateTime: `${d.check_date}T${d.check_time}:00`, timeZone: "Europe/London" };
+      body.end = { dateTime: `${d.check_date}T${pad(Math.floor(endMin / 60))}:${pad(endMin % 60)}:00`, timeZone: "Europe/London" };
+    }
     if (autonomy !== "full") { await log("suggested", `Would add check on ${d.check_date}: ${title}`, { ...d, body, event: { calendar: "family", start: d.check_date, all_day: true } }); return; }
     const ev = await gapi(token, `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(familyCalendar)}/events`, { method: "POST", body: JSON.stringify(body) });
     await log("event_created", `Check on ${d.check_date}: ${title}`, { ...d, event_id: ev.id, calendar_id: familyCalendar }, { kind: "event_remove", calendar_id: familyCalendar, event_id: ev.id });
@@ -201,13 +235,15 @@ async function decide(captures: Capture[], ctx: { now: string; tz: string; calen
 Family: Dad (Nick, the main user), Mum (Sam), Kini (daughter, 7, school), Pooks (child, 3, nursery). Home is Leicester, UK. Time zone ${ctx.tz}. Now: ${ctx.now}. This account is "${ctx.account.label}" (${ctx.account.email}).
 
 Rules:
-- A capture with a clear day and time (or "all day" date) is an EVENT. Otherwise it is a TICKET.
+- A capture that is an appointment or happening with a clear day and time (or an "all day" date) is an EVENT.
+- A capture that is something to DO with a deadline or a day but no appointment ("pay the nursery invoice by Friday", "pack the swimming kit for Tuesday") is a TASK: it goes on the calendar in free time. Give title and task: {owner: "dad" or "mum" (the account holder unless it says otherwise; getting the children's things ready for school or nursery is "mum"), minutes, due: UK local YYYY-MM-DDTHH:MM or YYYY-MM-DD, start_hint: UK local YYYY-MM-DDTHH:MM (getting things ready goes on the evening before at 19:30; never the deadline moment itself)}.
+- Anything else, with no date, is a TICKET.
 - Tickets get: a clean title (imperative, sentence case, no trailing words like "urgent"), a priority (urgent/high/medium/low) only when the text says or strongly implies one, otherwise "", a tag from: home money health family career growth fun (choose the best fit; "" if none), minutes estimate when stated or obvious (round), big=true if over 2 hours, blocked reason when stated.
 - Events: ISO 8601 with offset for the UK; default length 60 min; all_day when no time. calendar "family" for anything involving the children, both parents, or the household; "own" for the account holder's personal items. Title starts with the person's name and a colon when it is about one person ("Kini: dentist").
 - "skip" for empty, test, or duplicate captures ("test one", "socks" alone is still a ticket: "Buy socks").
 - "ask" when you truly cannot tell (e.g. a date with no year that is ambiguous). Give a one-line reason.
 - Never invent facts. Never schedule anything on a work calendar; there is none here.
-Respond with JSON only: {"decisions":[{capture_id, action, title, priority, tag, minutes, big, blocked, event:{start,end,all_day,calendar,person}, reason}]}. Include every capture_id exactly once.`;
+Respond with JSON only: {"decisions":[{capture_id, action, title, priority, tag, minutes, big, blocked, event:{start,end,all_day,calendar,person}, task:{owner,minutes,due,start_hint}, reason}]}. Include every capture_id exactly once.`;
 
   const user = `Calendar for the next 7 days (${ctx.account.label}):\n${ctx.calendar.slice(0, 60).join("\n") || "(none)"}\n\nCaptures:\n${captures.map((c) => `- capture_id ${c.id} [${c.source}]: ${JSON.stringify(c.text)}${c.payload?.due ? ` (due ${c.payload.due})` : ""}${c.payload?.notes ? ` notes: ${JSON.stringify(c.payload.notes)}` : ""}`).join("\n")}`;
 
@@ -240,6 +276,14 @@ async function applyDecision(sb: SupabaseClient, token: string, account: Account
     if (autonomy === "suggest") { await log("suggested", `Would file ticket: ${title} (${markers(d) || "no markers"})`, d); return; }
     await gapi(token, taskUrl, { method: "PATCH", body: JSON.stringify({ title, notes }) });
     await log("ticket_filed", `Filed: ${title} ${markers(d) ? "(" + markers(d) + ")" : ""}`.trim(), d, { kind: "task_restore", url: taskUrl, title: task.title, notes: task.notes || "" });
+    return;
+  }
+
+  if (d.action === "task") {
+    const title = d.title || cap.text;
+    if (autonomy === "suggest") { await log("suggested", `Would put on the calendar: ${title}`, d); return; }
+    const r = await placeTask({ title, owner: ownerOf(d.task?.owner, account), minutes: d.task?.minutes || d.minutes, due: d.task?.due, start_hint: d.task?.start_hint, source: "capture", note: `You said: "${cap.text}"` });
+    await gapi(token, taskUrl, { method: "PATCH", body: JSON.stringify({ status: "completed", notes: `→ ${r.placed ? "calendar " + r.said : "needs a time: see Today"} (Life OS)\n${task.notes || ""}`.trim() }) });
     return;
   }
 
@@ -370,7 +414,7 @@ Deno.serve(async (req) => {
           } catch (e) { errors.push(`${account.email}/mail batch: ${(e as Error).message}`); continue; }
           for (const cap of chunk) {
             const d = decisions.find((x) => x.capture_id === cap.id);
-            if (!d || !["ticket", "check", "ignore"].includes(d.action)) { errors.push(`${account.email}/mail ${cap.id}: no decision (will retry)`); continue; }
+            if (!d || !["ticket", "task", "check", "ignore"].includes(d.action)) { errors.push(`${account.email}/mail ${cap.id}: no decision (will retry)`); continue; }
             try {
               await applyMail(sb, token, account, cap, d, autonomy, familyCalendar);
               if (d.action !== "ignore") stats.actions_taken++;

@@ -115,6 +115,17 @@ async function brief(sb: any, acc: any, fam: any, settings: Record<string, any>,
   return { title: when === "today" ? `Today, ${name}` : `Tomorrow, ${name}`, body: [body, tickets].filter(Boolean).join(" "), url: APP };
 }
 
+// Calendar tasks worth a line in the brief: what is still not ticked (evening) or what moved overnight (morning).
+async function taskLine(sb: any, label: string, kind: "morning" | "evening", today: string) {
+  const now = new Date();
+  if (kind === "evening") {
+    const { data } = await sb.from("cal_tasks").select("title").eq("status", "open").eq("owner", label).gte("slot_end", ukMidnight(today).toISOString()).lt("slot_end", now.toISOString()).limit(5);
+    return (data || []).length ? `Not ticked today: ${(data || []).map((t: any) => t.title).join("; ")}. Tick or move in Life OS.` : "";
+  }
+  const { data } = await sb.from("cal_tasks").select("title,slot_start").eq("status", "open").eq("owner", label).gte("last_moved_at", new Date(now.getTime() - 12 * 3600000).toISOString()).limit(5);
+  return (data || []).length ? `Moved: ${(data || []).map((t: any) => `${t.title} (${uk(new Date(t.slot_start)).date === today ? "today" : uk(new Date(t.slot_start)).date.slice(5)} ${uk(new Date(t.slot_start)).time})`).join("; ")}.` : "";
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -145,7 +156,12 @@ Deno.serve(async (req) => {
         const { error } = await sb.from("push_log").insert({ account_id: acc.id, kind, day: here.date });
         if (error) continue; // already sent today
         const date = kind === "morning" ? here.date : uk(new Date(now.getTime() + 24 * 3600000)).date;
-        try { await notify(sb, acc.id, await brief(sb, acc, fam || acc, settings, date, kind === "morning" ? "today" : "tomorrow")); sent.push(`${acc.label}:${kind}`); }
+        try {
+          const note = await brief(sb, acc, fam || acc, settings, date, kind === "morning" ? "today" : "tomorrow");
+          const extra = await taskLine(sb, acc.label, kind, here.date).catch(() => "");
+          if (extra) note.body = `${extra} ${note.body}`.slice(0, 320);
+          await notify(sb, acc.id, note); sent.push(`${acc.label}:${kind}`);
+        }
         catch (e) { await sb.from("push_log").delete().eq("account_id", acc.id).eq("kind", kind).eq("day", here.date); sent.push(`${acc.label}:${kind}:failed ${(e as Error).message}`); }
       }
       // Something needs you: a ticket sent by the other parent, or an urgent one filed, in the last 20 minutes.
@@ -160,6 +176,13 @@ Deno.serve(async (req) => {
         await notify(sb, acc.id, { title: fromOther ? "A ticket for you" : "Urgent ticket", body: text.slice(0, 180), url: APP + "intray.html" });
         sent.push(`${acc.label}:action`);
       }
+    }
+    // Notices queued by other functions (a calendar task that needs one of you).
+    const { data: queued } = await sb.from("push_queue").select("id,account_id,title,body,url").is("sent_at", null).order("id").limit(20);
+    for (const n of queued || []) {
+      await sb.from("push_queue").update({ sent_at: new Date().toISOString() }).eq("id", n.id);
+      await notify(sb, n.account_id, { title: n.title, body: n.body, url: n.url || APP });
+      sent.push("queued");
     }
     return json(req, { ok: true, at: here.time, sent });
   }
