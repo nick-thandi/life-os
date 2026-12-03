@@ -314,3 +314,6 @@ body.tv .ev.task { grid-template-columns: 1fr auto; }
 .tk.wait .btns button { flex: 1 1 auto; min-height: var(--tap); }
 .note a { color: inherit; font-weight: 600; }
 .tk.act.wait .btns { grid-column: 1; }
+
+/* "Open the email" only where it works: a laptop or desktop. On a phone Gmail cannot open one email from a link. */
+@media (hover: none) and (pointer: coarse) { .desk-link, .desk-link + br { display: none !important; } }

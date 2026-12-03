@@ -65,7 +65,9 @@
   // Notes without the marker line; links become a tappable "Open the email".
   function notesHTML(t) {
     const lines = String(t.notes || "").split("\n").filter((l) => l.trim() && !/^\s*(!|#|~|big\b|blocked:)/i.test(l.trim()));
-    return lines.map((l) => /^https?:\/\//.test(l.trim()) ? '<a href="' + esc(l.trim()) + '" target="_blank" rel="noopener">Open the email</a>' : esc(l)).join("<br>");
+    // The briefing lines ("What: ...") get a bold label. The email link is for a laptop: on a phone Gmail cannot open one email from a link.
+    return lines.map((l) => /^https?:\/\//.test(l.trim()) ? '<a class="desk-link" href="' + esc(l.trim()) + '" target="_blank" rel="noopener">Open the email</a>'
+      : esc(l).replace(/^(What|When|Do|Cost):/, "<b>$1:</b>")).join("<br>");
   }
   function render() {
     $.count.textContent = items.length ? items.length + (items.length === 1 ? " ticket" : " tickets") : "";
@@ -214,7 +216,7 @@
     const li = document.createElement("li");
     li.className = "tk act wait";
     li.innerHTML = '<div class="what"><span class="title">' + esc(title) + "</span>" + lines.filter(Boolean).map((l) => '<span class="sup">' + esc(l) + "</span>").join("") +
-      (link ? '<span class="sup"><a href="' + esc(link) + '" target="_blank" rel="noopener">Open the email</a></span>' : "") + '</div><div class="btns"></div>';
+      (link ? '<span class="sup desk-link"><a href="' + esc(link) + '" target="_blank" rel="noopener">Open the email</a></span>' : "") + '</div><div class="btns"></div>';
     buttons.forEach(([label, fn, cls]) => {
       const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (cls) b.className = cls;
       b.onclick = async () => { b.disabled = true; try { await fn(); await loadWaiting(); } catch (e) { $.status.textContent = e.message; b.disabled = false; } };
