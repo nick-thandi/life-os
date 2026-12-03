@@ -261,6 +261,10 @@
         lines.push("Add to calendar puts this on " + cal + ": " + whenText(body.start, body.end) + ". Nothing else changes, and it can be undone under More.");
       } else lines.push("Life OS could not place this by itself. Nothing happens until you choose.");
       if (d.reason) lines.push("Why it is here: " + d.reason);
+      // Enough to recognise or find the email without opening it: who sent it and its subject.
+      const dl = body ? String(body.description || "").split("\n") : [];
+      const from = (dl[0] || "").replace(/^From email:\s*/, "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "").trim();
+      if (from && /^From email:/.test(dl[0] || "")) lines.push("Email from " + from + (dl[1] && !/^https?:/.test(dl[1]) ? ": " + dl[1] : ""));
       const link = body && (String(body.description || "").match(/https:\/\/mail\.google\.com\/\S+/) || [])[0];
       const btns = [];
       if (x.can_approve) btns.push(["Add to calendar", () => activity.approve(x.id), "approve"]);
