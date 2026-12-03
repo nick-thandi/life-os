@@ -5,8 +5,8 @@
   const el = (id) => document.getElementById(id);
   const $ = {
     status: el("status"), gate: el("gate"), gateMsg: el("gate-message"), signin: el("signin"),
-    form: el("add-form"), input: el("add-input"), mic: el("mic"), preview: el("preview"),
-    list: el("list"), count: el("count"), main: el("main"),
+    form: el("add-form"), input: el("add-input"), mic: el("mic"), send: el("send"),
+    list: el("list"), count: el("count"), main: el("main"), waiting: el("waiting"), chat: el("chat"),
   };
   let items = [];
   const fb = window.LifeOSFeedback;
@@ -147,14 +147,6 @@
     }
   }
 
-  function showPreview() {
-    const v = $.input.value.trim();
-    if (!v) { $.preview.textContent = ""; return; }
-    const p = tasks.parse(v);
-    const bits = [p.priority || "no priority", p.tag || "no tag", p.minutes ? fmtMin(p.minutes) : "no time", p.big ? "big" : "", p.blocked ? "blocked" : ""].filter(Boolean);
-    $.preview.textContent = (p.title || "…") + "  ·  " + bits.join(" · ");
-  }
-
   async function load() {
     try {
       $.status.textContent = "Updating…";
@@ -175,21 +167,87 @@
     if (msg) $.gateMsg.textContent = msg;
   }
 
-  async function addFromInput() {
-    const text = $.input.value.trim();
-    if (!text) return;
+  // ---- the one input: a conversation with Life OS ----
+  const ask = window.LifeOSAsk, activity = window.LifeOSActivity;
+  let busy = false;
+  function renderChat() {
+    if (!$.chat || !ask) return;
+    const thread = ask.thread();
+    $.chat.innerHTML = "";
+    if (!thread.length && !busy) return;
+    const head = document.createElement("div");
+    head.className = "chat-head";
+    head.innerHTML = "<strong>Life OS</strong><button type='button'>Start again</button>";
+    head.querySelector("button").onclick = () => { ask.reset(); renderChat(); };
+    $.chat.appendChild(head);
+    thread.slice(-8).forEach((m) => {
+      const d = document.createElement("div");
+      d.className = "msg " + (m.role === "user" ? "me" : "os");
+      d.textContent = m.content;
+      if (m.did && m.did.length) { const x = document.createElement("span"); x.className = "did"; x.textContent = m.did.join(" · ") + ". Undo under More."; d.appendChild(x); }
+      $.chat.appendChild(d);
+    });
+    if (busy) { const d = document.createElement("div"); d.className = "msg os thinking"; d.textContent = "Working on it…"; $.chat.appendChild(d); }
+    $.chat.lastChild.scrollIntoView({ block: "end" });
+  }
+  async function sendToLifeOS(text) {
+    text = (text === undefined ? $.input.value : text).trim();
+    if (!text || busy || !ask) return;
     $.input.value = "";
-    $.preview.textContent = "";
-    $.status.textContent = "Adding…";
-    try {
-      // Several lines = several tickets (handy for pasting a list).
-      const lines = text.split(/\n+/).map((s) => s.trim()).filter(Boolean);
-      for (const line of lines) await tasks.add(line);
-      await load();
-    } catch (e) {
-      $.status.textContent = "Could not add: " + e.message;
+    busy = true; if ($.send) $.send.disabled = true;
+    // Show the message at once, with "Working on it".
+    const pending = ask.send(text);
+    renderChat();
+    try { await pending; $.status.textContent = "Done"; }
+    catch (e) {
       $.input.value = text;
+      if (String(e.message).includes("not signed in")) gate(true, "Sign in with your own Google account to use Life OS."); else $.status.textContent = "Could not send: " + e.message;
     }
+    busy = false; if ($.send) $.send.disabled = false;
+    renderChat();
+    load(); loadWaiting();
+  }
+  const talk = (about) => sendToLifeOS("Help me sort this out: " + about + ". Give me the best options, with why and what each one costs.");
+
+  // ---- Waiting for you: changes that need a yes, and things Life OS could not place ----
+  function waitRow(title, lines, buttons) {
+    const li = document.createElement("li");
+    li.className = "tk act wait";
+    li.innerHTML = '<div class="what"><span class="title">' + esc(title) + "</span>" + lines.filter(Boolean).map((l) => '<span class="sup">' + esc(l) + "</span>").join("") + '</div><div class="btns"></div>';
+    buttons.forEach(([label, fn, cls]) => {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (cls) b.className = cls;
+      b.onclick = async () => { b.disabled = true; try { await fn(); await loadWaiting(); } catch (e) { $.status.textContent = e.message; b.disabled = false; } };
+      li.querySelector(".btns").appendChild(b);
+    });
+    return li;
+  }
+  const NAME = { dad: "Dad", mum: "Mum" };
+  async function loadWaiting() {
+    if (!$.waiting) return;
+    const [p, a] = await Promise.all([ask ? ask.proposals().catch(() => ({ proposals: [] })) : { proposals: [] }, activity ? activity.list().catch(() => ({ actions: [] })) : { actions: [] }]);
+    const flagged = (a.actions || []).filter((x) => !x.undone_at && (x.kind === "suggested" || x.kind === "flagged"));
+    $.waiting.innerHTML = "";
+    if (!p.proposals.length && !flagged.length) return;
+    const sec = document.createElement("section");
+    sec.className = "card tone-high";
+    sec.innerHTML = '<div class="card-head"><span class="head-text"><span class="name">Waiting for you</span></span><span class="count">' + (p.proposals.length + flagged.length) + "</span></div>";
+    const ul = document.createElement("ul");
+    p.proposals.forEach((x) => {
+      const waitingOn = (x.needs || []).filter((l) => x.approvals[l] !== true).map((l) => NAME[l] || l);
+      const lines = [x.why ? "Why: " + x.why : "", x.cost ? "Cost: " + x.cost : ""].concat(x.facts || [], ["Asked by " + (NAME[x.from] || x.from) + ". Needs a yes from " + (x.needs || []).map((l) => NAME[l] || l).join(" and ") + (x.can_decide ? "." : ". Waiting for " + waitingOn.join(" and ") + ".")]);
+      const btns = x.can_decide ? [["Approve", () => ask.decide(x.id, true), "approve"], ["Reject", () => ask.decide(x.id, false)], ["Talk it through", () => talk(x.summary + " (" + (x.facts || []).join(" ") + ")")]] : [];
+      ul.appendChild(waitRow(x.summary, lines, btns));
+    });
+    flagged.forEach((x) => {
+      const title = String(x.summary).replace(/^(Needs you|Would [^:]+):\s*/i, "");
+      const btns = [];
+      if (x.can_approve) btns.push(["Approve", () => activity.approve(x.id), "approve"]);
+      if (x.can_dismiss) btns.push([x.can_approve ? "Reject" : "Dismiss", () => activity.dismiss(x.id)]);
+      btns.push(["Talk it through", () => talk(title)]);
+      ul.appendChild(waitRow(title, [x.details && x.details.reason ? x.details.reason : "Life OS could not place this by itself."], btns));
+    });
+    sec.appendChild(ul);
+    $.waiting.appendChild(sec);
   }
 
   // ---- voice ----
@@ -205,7 +263,7 @@
       rec.interimResults = true;
       rec.maxAlternatives = 1;
       $.mic.classList.add("listening");
-      $.status.textContent = "Listening… say the task, then a priority, a tag and a time.";
+      $.status.textContent = "Listening… say it how you would say it.";
       let finalText = "";
       rec.onresult = (ev) => {
         let interim = "";
@@ -214,13 +272,12 @@
           else interim += ev.results[i][0].transcript;
         }
         $.input.value = (finalText + " " + interim).trim();
-        showPreview();
       };
       rec.onerror = (ev) => { $.status.textContent = "Voice: " + ev.error; };
       rec.onend = () => {
         $.mic.classList.remove("listening");
         rec = null;
-        if ($.input.value.trim()) { $.status.textContent = "Heard it. Check, then press Add."; $.input.focus(); }
+        if ($.input.value.trim()) { $.status.textContent = "Heard it. Check, then press Send."; $.input.focus(); }
         else $.status.textContent = "Nothing heard.";
       };
       rec.start();
@@ -228,9 +285,8 @@
   }
 
   // ---- wiring ----
-  $.form.onsubmit = (e) => { e.preventDefault(); addFromInput(); };
-  $.input.oninput = showPreview;
-  $.input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); addFromInput(); } };
+  $.form.onsubmit = (e) => { e.preventDefault(); sendToLifeOS(); };
+  $.input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(min-width: 768px)").matches) { e.preventDefault(); sendToLifeOS(); } };
   $.signin.onclick = async () => { try { await data.signIn(); await load(); } catch (e) { $.gateMsg.textContent = "Sign-in did not complete: " + e.message; } };
 
   (async function start() {
@@ -238,6 +294,11 @@
     const ok = await data.signInSilently();
     if (!ok) gate(true, "Sign in with your own Google account (or the family account on the TV) to see your in-tray.");
     await load();
-    setInterval(load, 5 * 60000);
+    renderChat();
+    loadWaiting();
+    // Arriving from "Talk it through" on Today: the subject is in the address.
+    const about = new URLSearchParams(location.search).get("ask");
+    if (about && ok) { history.replaceState(null, "", location.pathname); talk(about.slice(0, 300)); }
+    setInterval(() => { load(); loadWaiting(); }, 5 * 60000);
   })();
 })();

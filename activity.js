@@ -51,14 +51,14 @@
     $.list.innerHTML = "";
     const banner = document.createElement("p");
     banner.className = "note";
-    banner.textContent = res.brain_enabled ? ({ suggest: "The brain is only watching. It changes nothing.", suggest_then_act: "The brain files tickets itself. Calendar changes wait for your approval.", full: "The brain files tickets and makes calendar changes itself." }[res.autonomy] || "") : "The brain is switched off.";
+    banner.textContent = res.brain_enabled ? ({ suggest: "The brain is only watching. It changes nothing.", suggest_then_act: "Life OS files tickets itself. Calendar changes wait for your approval.", full: "Dated things go straight on the calendar; undated ones become tickets. Changes to routines or your time together wait for approval in the In-tray." }[res.autonomy] || "") : "The brain is switched off.";
     $.list.appendChild(banner);
     const waiting = res.actions.filter((a) => !a.undone_at && (a.kind === "suggested" || a.kind === "flagged"));
     const history = res.actions.filter((a) => !waiting.includes(a) && a.kind !== "noted");
     if (!waiting.length && !history.length) { const d = document.createElement("div"); d.className = "state"; d.innerHTML = "<h3>Nothing yet</h3><p>When the brain files a ticket or suggests a calendar change, it shows here with an undo.</p>"; $.list.appendChild(d); return; }
-    if (waiting.length) $.list.appendChild(section("Waiting for you", "high", waiting));
+    if (waiting.length) { const n = document.createElement("p"); n.className = "note"; n.innerHTML = waiting.length + ' waiting for you. <a href="intray.html">Open the In-tray</a>'; $.list.appendChild(n); }
     if (history.length) {
-      const sec = section("Done by the brain", "sort", showAll ? history : history.slice(0, 5));
+      const sec = section("Done by Life OS", "sort", showAll ? history : history.slice(0, 5));
       sec.querySelector(".count").textContent = history.length;
       if (history.length > 5) {
         const more = document.createElement("button");
@@ -110,6 +110,13 @@
     f.house_rules.forEach((r) => rules.ul.appendChild(line(r, "House rule")));
     if (!f.house_rules.length) rules.ul.appendChild(line("No rules yet", ""));
     $.list.appendChild(rules.sec);
+    try {
+      const token = data.accessToken();
+      const pj = await (await fetch(window.LIFE_OS_CONFIG.brainUrl + "/push", { headers: { Authorization: "Bearer " + token } })).json();
+      const n = card("Notifications", "sort"); n.sec.classList.add("fb");
+      n.ul.appendChild(line(pj.devices ? "On for " + pj.devices + (pj.devices === 1 ? " device" : " devices") : "Not on for you yet", pj.devices ? (pj.times ? "Morning brief " + pj.times.morning + ", evening " + pj.times.evening + ". Urgent things as they happen." : "") : "Open Today on your phone and tap Turn on."));
+      $.list.appendChild(n.sec);
+    } catch (e) { /* notifications are optional */ }
     if (f.muted.length) {
       const m = card("Muted senders", "sort"); m.sec.classList.add("fb");
       f.muted.forEach((x) => m.ul.appendChild(line(x.sender, "Muted after 3 marked not useful. Only for you.", [["Unmute", () => fb.post({ unmute: x.sender })]])));

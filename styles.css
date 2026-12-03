@@ -302,3 +302,15 @@ details.hint p { margin: 0 0 var(--space-2); }
 .task-card .btns button { flex: 1 1 auto; min-height: var(--tap); border-radius: var(--radius-pill); border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); background: var(--surface); color: var(--ink); font-weight: 600; padding: 0 var(--space-4); }
 .task-card .btns button.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 body.tv .ev.task { grid-template-columns: 1fr auto; }
+
+/* Three tabs; the In-tray's conversation and the cards waiting for a yes */
+.bottom-nav { grid-template-columns: repeat(3, 1fr); }
+@media (min-width: 768px) { .bottom-nav { grid-template-columns: repeat(3, auto); } }
+.chat-head { display: flex; justify-content: space-between; align-items: center; }
+.chat-head button { min-height: 36px; border-radius: var(--radius-pill); border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); padding: 0 var(--space-3); font-size: var(--fs-caption); }
+#chat:not(:empty) { margin-top: var(--space-4); }
+.tk.wait { display: grid; grid-template-columns: 1fr; gap: var(--space-2); }
+.tk.wait .btns { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.tk.wait .btns button { flex: 1 1 auto; min-height: var(--tap); }
+.note a { color: inherit; font-weight: 600; }
+.tk.act.wait .btns { grid-column: 1; }

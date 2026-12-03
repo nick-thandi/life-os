@@ -181,6 +181,7 @@
         btns.appendChild(taskButton("Done", "primary", (b) => act("done", t, b)));
         btns.appendChild(taskButton(t.start ? "Move it" : "Find a time", "", (b) => act("move", t, b)));
         btns.appendChild(dropButton(t));
+        btns.appendChild(taskButton("Talk it through", "", () => { location.href = "intray.html?ask=" + encodeURIComponent(who(t) + t.title + (t.due ? ", due " + fmtWhen(t.due) : "") + ". " + (WHY[t.reason] || "")); }));
         c.appendChild(btns);
       }
       wrap.appendChild(c);
