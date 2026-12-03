@@ -210,10 +210,11 @@
   const talk = (about) => sendToLifeOS("Help me sort this out: " + about + ". Give me the best options, with why and what each one costs.");
 
   // ---- Waiting for you: changes that need a yes, and things Life OS could not place ----
-  function waitRow(title, lines, buttons) {
+  function waitRow(title, lines, buttons, link) {
     const li = document.createElement("li");
     li.className = "tk act wait";
-    li.innerHTML = '<div class="what"><span class="title">' + esc(title) + "</span>" + lines.filter(Boolean).map((l) => '<span class="sup">' + esc(l) + "</span>").join("") + '</div><div class="btns"></div>';
+    li.innerHTML = '<div class="what"><span class="title">' + esc(title) + "</span>" + lines.filter(Boolean).map((l) => '<span class="sup">' + esc(l) + "</span>").join("") +
+      (link ? '<span class="sup"><a href="' + esc(link) + '" target="_blank" rel="noopener">Open the email</a></span>' : "") + '</div><div class="btns"></div>';
     buttons.forEach(([label, fn, cls]) => {
       const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (cls) b.className = cls;
       b.onclick = async () => { b.disabled = true; try { await fn(); await loadWaiting(); } catch (e) { $.status.textContent = e.message; b.disabled = false; } };
@@ -222,6 +223,18 @@
     return li;
   }
   const NAME = { dad: "Dad", mum: "Mum" };
+  const TZ = (window.LIFE_OS_CONFIG || {}).timeZone || "Europe/London";
+  // "all day Wed 9 Dec" or "Thu 10 Dec, 16:00 to 17:00", from a calendar entry's start and end.
+  function whenText(start, end) {
+    const day = (dt) => dt.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: TZ });
+    const time = (dt) => dt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: TZ });
+    if (start.date) {
+      const a = new Date(start.date + "T12:00:00Z"), b = end && end.date ? new Date(new Date(end.date + "T12:00:00Z").getTime() - 86400000) : a;
+      return "all day " + day(a) + (b > a ? " to " + day(b) : "");
+    }
+    const a = new Date(start.dateTime), b = end && end.dateTime ? new Date(end.dateTime) : null;
+    return day(a) + ", " + time(a) + (b ? " to " + time(b) : "");
+  }
   async function loadWaiting() {
     if (!$.waiting) return;
     const [p, a] = await Promise.all([ask ? ask.proposals().catch(() => ({ proposals: [] })) : { proposals: [] }, activity ? activity.list().catch(() => ({ actions: [] })) : { actions: [] }]);
@@ -239,12 +252,21 @@
       ul.appendChild(waitRow(x.summary, lines, btns));
     });
     flagged.forEach((x) => {
-      const title = String(x.summary).replace(/^(Needs you|Would [^:]+):\s*/i, "");
+      const d = x.details || {}, body = d.body || null;
+      const title = String((body && body.summary) || x.summary).replace(/^(Needs you|Would [^:]+):\s*/i, "");
+      // Say exactly what each button does: where it goes, on which day, at what time.
+      const lines = [];
+      if (body && body.start) {
+        const cal = d.event && d.event.calendar === "own" ? "your own calendar" : "the family calendar";
+        lines.push("Add to calendar puts this on " + cal + ": " + whenText(body.start, body.end) + ". Nothing else changes, and it can be undone under More.");
+      } else lines.push("Life OS could not place this by itself. Nothing happens until you choose.");
+      if (d.reason) lines.push("Why it is here: " + d.reason);
+      const link = body && (String(body.description || "").match(/https:\/\/mail\.google\.com\/\S+/) || [])[0];
       const btns = [];
-      if (x.can_approve) btns.push(["Approve", () => activity.approve(x.id), "approve"]);
-      if (x.can_dismiss) btns.push([x.can_approve ? "Reject" : "Dismiss", () => activity.dismiss(x.id)]);
-      btns.push(["Talk it through", () => talk(title)]);
-      ul.appendChild(waitRow(title, [x.details && x.details.reason ? x.details.reason : "Life OS could not place this by itself."], btns));
+      if (x.can_approve) btns.push(["Add to calendar", () => activity.approve(x.id), "approve"]);
+      if (x.can_dismiss) btns.push([x.can_approve ? "No thanks" : "Dismiss", () => activity.dismiss(x.id)]);
+      btns.push(["Talk it through", () => talk(title + (body && body.start ? " (suggested for " + whenText(body.start, body.end) + ")" : ""))]);
+      ul.appendChild(waitRow(title, lines, btns, link));
     });
     sec.appendChild(ul);
     $.waiting.appendChild(sec);
