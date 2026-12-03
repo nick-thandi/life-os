@@ -228,7 +228,7 @@
   function waitRow(title, lines, buttons, link) {
     const li = document.createElement("li");
     li.className = "tk act wait";
-    li.innerHTML = '<div class="what"><span class="title">' + esc(title) + "</span>" + lines.filter(Boolean).map((l) => '<span class="sup">' + esc(l) + "</span>").join("") +
+    li.innerHTML = '<div class="what"><span class="title">' + esc(title) + "</span>" + lines.filter(Boolean).map((l) => '<span class="sup">' + esc(l).replace(/^([A-Z][A-Za-z ]{1,18}):/, "<b>$1:</b>") + "</span>").join("") +
       (link ? '<span class="sup desk-link"><a href="' + esc(link) + '" target="_blank" rel="noopener">Open the email</a></span>' : "") + '</div><div class="btns"></div>';
     buttons.forEach(([label, fn, cls]) => {
       const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (cls) b.className = cls;
@@ -262,7 +262,7 @@
     const ul = document.createElement("ul");
     p.proposals.forEach((x) => {
       const waitingOn = (x.needs || []).filter((l) => x.approvals[l] !== true).map((l) => NAME[l] || l);
-      const lines = [x.why ? "Why: " + x.why : "", x.cost ? "Cost: " + x.cost : ""].concat(x.facts || [], ["Asked by " + (NAME[x.from] || x.from) + ". Needs a yes from " + (x.needs || []).map((l) => NAME[l] || l).join(" and ") + (x.can_decide ? "." : ". Waiting for " + waitingOn.join(" and ") + ".")]);
+      const lines = [x.why ? "Why: " + x.why : "", x.cost ? "Cost: " + x.cost : ""].concat((x.facts || []).map((f) => "Trade-off: " + f), ["If approved: the change above is made on the calendar", "Needs: " + (x.needs || []).map((l) => NAME[l] || l).join(" and ") + (x.can_decide ? "" : " (waiting for " + waitingOn.join(" and ") + ")") + ", asked by " + (NAME[x.from] || x.from)]);
       const btns = x.can_decide ? [["Approve", () => ask.decide(x.id, true), "approve"], ["Reject", () => ask.decide(x.id, false)], ["Talk it through", () => talk(x.summary + " (" + (x.facts || []).join(" ") + ")")]] : [];
       ul.appendChild(waitRow(x.summary, lines, btns));
     });
@@ -273,13 +273,19 @@
       const lines = [];
       if (body && body.start) {
         const cal = d.event && d.event.calendar === "own" ? "your own calendar" : "the family calendar";
-        lines.push("Add to calendar puts this on " + cal + ": " + whenText(body.start, body.end) + ". Nothing else changes, and it can be undone under More.");
-      } else lines.push("Life OS could not place this by itself. Nothing happens until you choose.");
-      if (d.reason) lines.push("Why it is here: " + d.reason);
+        // A briefing saved with the entry (What / When / Do / Cost), when the full email was read.
+        String(body.description || "").split("\n").filter((l) => /^(What|When|Do|Cost): /.test(l)).forEach((l) => lines.push(l));
+        if (!lines.some((l) => /^When: /.test(l))) lines.push("When: " + whenText(body.start, body.end));
+        if (d.reason) lines.push("Why: " + d.reason);
+        lines.push("If added: goes on " + cal + ", " + whenText(body.start, body.end) + ". Undo under More");
+      } else {
+        if (d.reason) lines.push("Why: " + d.reason);
+        lines.push("Status: Life OS could not place this. Nothing happens until you choose");
+      }
       // Enough to recognise or find the email without opening it: who sent it and its subject.
       const dl = body ? String(body.description || "").split("\n") : [];
-      const from = (dl[0] || "").replace(/^From email:\s*/, "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "").trim();
-      if (from && /^From email:/.test(dl[0] || "")) lines.push("Email from " + from + (dl[1] && !/^https?:/.test(dl[1]) ? ": " + dl[1] : ""));
+      const fl = dl.find((l) => /^From email:/.test(l));
+      if (fl) { const nm = fl.replace(/^From email:\s*/, "").replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "").trim(); const subj = dl[dl.indexOf(fl) + 1]; lines.push("From: " + nm + (subj && !/^https?:/.test(subj) ? ", \u201c" + subj + "\u201d" : "")); }
       const link = body && (String(body.description || "").match(/https:\/\/mail\.google\.com\/\S+/) || [])[0];
       const btns = [];
       if (x.can_approve) btns.push(["Add to calendar", () => activity.approve(x.id), "approve"]);
