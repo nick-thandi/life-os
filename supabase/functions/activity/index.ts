@@ -52,6 +52,9 @@ async function gapi(token: string, url: string, init: RequestInit = {}) {
   return j;
 }
 
+// A move Life OS made (overnight, by "Move it", or through the assistant) can be put back: the old time is in its details.
+const movable = (a: any) => a.kind === "noted" && /^Moved/.test(String(a.summary || "")) && !!((a.details?.event_id && a.details?.old_start && a.details?.old_end) || (a.details?.task_id && a.details?.from));
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
   const email = await whoIs(req);
@@ -72,7 +75,7 @@ Deno.serve(async (req) => {
       me: email,
       autonomy: settings.autonomy,
       brain_enabled: settings.brain_enabled,
-      actions: (actions || []).map((a: any) => ({ ...a, account: labels[a.account_id], can_undo: !!a.undo && !a.undone_at, can_approve: a.kind === "suggested" && !a.undone_at && !!a.details?.body, can_dismiss: (a.kind === "suggested" || a.kind === "flagged") && !a.undone_at })),
+      actions: (actions || []).map((a: any) => ({ ...a, account: labels[a.account_id], can_undo: (!!a.undo || movable(a)) && !a.undone_at, can_approve: a.kind === "suggested" && !a.undone_at && !!a.details?.body, can_dismiss: (a.kind === "suggested" || a.kind === "flagged") && !a.undone_at })),
     });
   }
 
@@ -89,6 +92,25 @@ Deno.serve(async (req) => {
       return json(req, { ok: true });
     }
     const token = await googleToken(sb, a.account_id);
+
+    if (body.undo && !a.undo && movable(a)) {
+      const d = a.details, famId = (visible.find((v: any) => v.label === "family") || {}).id;
+      const calUrl = (c: string, e: string) => `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(c)}/events/${e}`;
+      if (d.task_id && d.from) {
+        // A calendar task: put its entry back where it was and take the move off its count.
+        const { data: t } = await sb.from("cal_tasks").select("*").eq("id", d.task_id).maybeSingle();
+        if (!t || !t.event_id) return json(req, { error: "That task is no longer on the calendar." }, 409);
+        const start = new Date(d.from), end = new Date(start.getTime() + (t.minutes || 15) * 60000);
+        await gapi(famId ? await googleToken(sb, famId) : token, calUrl(t.calendar_id, t.event_id), { method: "PATCH", body: JSON.stringify({ start: { dateTime: start.toISOString(), timeZone: "Europe/London" }, end: { dateTime: end.toISOString(), timeZone: "Europe/London" } }) });
+        await sb.from("cal_tasks").update({ slot_start: start.toISOString(), slot_end: end.toISOString(), moves: Math.max(0, (t.moves || 1) - 1), escalated: false, escalated_reason: null, last_moved_at: null }).eq("id", t.id);
+      } else {
+        await gapi(token, calUrl(d.calendar_id, d.event_id), { method: "PATCH", body: JSON.stringify({ start: { dateTime: d.old_start, timeZone: "Europe/London" }, end: { dateTime: d.old_end, timeZone: "Europe/London" } }) });
+        await sb.from("cal_tasks").update({ slot_start: new Date(d.old_start).toISOString(), slot_end: new Date(d.old_end).toISOString() }).eq("event_id", d.event_id);
+      }
+      await sb.from("actions").update({ undone_at: new Date().toISOString() }).eq("id", a.id);
+      await sb.from("actions").insert({ account_id: a.account_id, capture_id: a.capture_id, kind: "undone", summary: `Put back by ${email}: ${a.summary}`, details: { of: a.id } });
+      return json(req, { ok: true });
+    }
 
     if (body.undo && a.undo) {
       const u = a.undo;

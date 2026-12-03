@@ -22,6 +22,7 @@
   let events = [];      // family calendar
   let ownEvents = [];   // signed-in person's own calendar
   let tasks = [];       // calendar tasks (things with a tick), from the daily function
+  let moves = {};       // task id -> the action that moved it last, when it can still be put back
   const daily = window.LifeOSDaily;
   const taskFor = (e) => tasks.find((t) => t.event_id && t.event_id === e.id);
   let view = "family"; // single view: every person is a card; tap your own for your day
@@ -151,6 +152,10 @@
       if (btn) btn.disabled = false;
     }
   }
+  async function putBack(t, btn) {
+    try { btn.disabled = true; await window.LifeOSActivity.undo(moves[t.id]); $.status.textContent = "Put back"; await load(); }
+    catch (e) { $.status.textContent = "Could not put it back: " + e.message; btn.disabled = false; }
+  }
   function taskButton(label, cls, fn) {
     const b = document.createElement("button");
     b.type = "button"; b.className = cls; b.textContent = label;
@@ -181,6 +186,7 @@
         btns.appendChild(taskButton("Done", "primary", (b) => act("done", t, b)));
         btns.appendChild(taskButton(t.start ? "Move it" : "Find a time", "", (b) => act("move", t, b)));
         btns.appendChild(dropButton(t));
+        if (moves[t.id]) btns.appendChild(taskButton("Put it back", "", (b) => putBack(t, b)));
         btns.appendChild(taskButton("Talk it through", "", () => { location.href = "intray.html?ask=" + encodeURIComponent(who(t) + t.title + (t.due ? ", due " + fmtWhen(t.due) : "") + ". " + (WHY[t.reason] || "")); }));
         c.appendChild(btns);
       }
@@ -207,7 +213,13 @@
     if (moved.length) {
       const c = document.createElement("section");
       c.className = "task-card moved";
-      c.innerHTML = "<strong>Moved</strong>" + moved.map((t) => "<span class='sup'>" + esc(who(t) + t.title + ": now " + fmtWhen(t.start) + (taskMeta(t) ? " · " + taskMeta(t) : "")) + "</span>").join("");
+      c.innerHTML = "<strong>Moved</strong>";
+      for (const t of moved) {
+        const r = document.createElement("div"); r.className = "line";
+        r.innerHTML = "<span class='t'>" + esc(who(t) + t.title) + "</span><span class='sup'>" + esc(["Now " + fmtWhen(t.start), t.moved_from ? "was " + fmtWhen(t.moved_from) : "", taskMeta(t)].filter(Boolean).join(" · ")) + "</span>";
+        if (!tv && moves[t.id]) { const btns = document.createElement("div"); btns.className = "btns"; btns.appendChild(taskButton("Put it back", "", (b) => putBack(t, b))); r.appendChild(btns); }
+        c.appendChild(r);
+      }
       wrap.appendChild(c);
     }
     return wrap;
@@ -360,6 +372,10 @@
       const [fam, own, tk] = await Promise.all([data.eventsForDay(viewDate), data.peopleEventsForDay(viewDate),
         daily && data.mode() === "google" || window.__lifeosTestTasks ? daily.list().then((r) => r.tasks || []).catch(() => tasks) : Promise.resolve([])]);
       events = fam; ownEvents = own; tasks = tk;
+      // Which of the moved tasks can be put back (the newest move of each that has not been undone).
+      if (window.LifeOSActivity && tasks.some((t) => t.status === "open" && t.moves)) {
+        try { const acts = (await window.LifeOSActivity.list()).actions || []; moves = {}; for (const a of acts) { const id = a.details && a.details.task_id; if (id && a.can_undo && /^Moved/.test(a.summary) && !moves[id]) moves[id] = a.id; } } catch (e) { moves = {}; }
+      } else moves = {};
       events.sort((a, b) => (a.allDay === b.allDay ? a.start - b.start : a.allDay ? -1 : 1));
       $.status.textContent = data.mode() === "demo" ? "Demo data" : "Updated " + fmtTime(new Date());
       showGate(false);

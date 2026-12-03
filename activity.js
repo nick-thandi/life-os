@@ -27,7 +27,7 @@
       '<div class="what"><span class="title">' + esc(x.title) + "</span>" +
       '<span class="sup">' + esc([KIND[a.kind] || a.kind, fmt(a.created_at)].join(" · ")) + "</span>" +
       (why ? '<span class="sup">' + esc(why) + "</span>" : "") + "</div>" +
-      '<div class="btns">' + (a.can_approve ? '<button class="approve">Approve</button>' : "") + (a.can_dismiss ? '<button class="dismiss">' + (a.can_approve ? "Reject" : "Dismiss") + "</button>" : "") + (a.can_undo ? '<button class="undo">Undo</button>' : "") + "</div>";
+      '<div class="btns">' + (a.can_approve ? '<button class="approve">Approve</button>' : "") + (a.can_dismiss ? '<button class="dismiss">' + (a.can_approve ? "Reject" : "Dismiss") + "</button>" : "") + (a.can_undo ? '<button class="undo">' + (/^Moved/.test(a.summary) ? "Put it back" : "Undo") + "</button>" : "") + "</div>";
     const b1 = li.querySelector(".undo"), b2 = li.querySelector(".approve");
     if (b1) b1.onclick = async () => { b1.disabled = true; try { await act.undo(a.id); await load(); } catch (e) { $.status.textContent = e.message; b1.disabled = false; } };
     const b3 = li.querySelector(".dismiss");
@@ -54,7 +54,7 @@
     banner.textContent = res.brain_enabled ? ({ suggest: "The brain is only watching. It changes nothing.", suggest_then_act: "Life OS files tickets itself. Calendar changes wait for your approval.", full: "Dated things go straight on the calendar; undated ones become tickets. Changes to routines or your time together wait for approval in the In-tray." }[res.autonomy] || "") : "The brain is switched off.";
     $.list.appendChild(banner);
     const waiting = res.actions.filter((a) => !a.undone_at && (a.kind === "suggested" || a.kind === "flagged"));
-    const history = res.actions.filter((a) => !waiting.includes(a) && a.kind !== "noted");
+    const history = res.actions.filter((a) => !waiting.includes(a) && (a.kind !== "noted" || a.can_undo || /^Moved/.test(a.summary)));
     if (!waiting.length && !history.length) { const d = document.createElement("div"); d.className = "state"; d.innerHTML = "<h3>Nothing yet</h3><p>When the brain files a ticket or suggests a calendar change, it shows here with an undo.</p>"; $.list.appendChild(d); return; }
     if (waiting.length) { const n = document.createElement("p"); n.className = "note"; n.innerHTML = waiting.length + ' waiting for you. <a href="intray.html">Open the In-tray</a>'; $.list.appendChild(n); }
     if (history.length) {
