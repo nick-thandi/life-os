@@ -177,11 +177,19 @@ async function summariseMail(text: string, cap: Capture, model: string) {
 Reply with JSON only: {"what":"","when":"","do":"","cost":"","date":"","time":"","suspicious":false}
 what: what this is, at most 12 words. when: the day and time it concerns in words ("Thu 10 Dec, 09:30"), or "". do: what the parent must do or bring, at most 14 words, or "". cost: any amount to pay or bring ("£1 donation"), or "". date: YYYY-MM-DD of the event or deadline if one is stated, else "". time: HH:MM if stated, else "". Leave a field empty rather than guess.`;
   const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY")!, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
-    body: JSON.stringify({ model, max_tokens: 300, system, messages: [{ role: "user", content: `Subject: ${JSON.stringify(cap.payload?.subject)}\nReceived: ${cap.payload?.date}\n<email>\n${text}\n</email>` }] }) });
+    body: JSON.stringify({ model, max_tokens: 900, system, messages: [{ role: "user", content: `Subject: ${JSON.stringify(cap.payload?.subject)}\nReceived: ${cap.payload?.date}\n<email>\n${text}\n</email>` }] }) });
   const j = await res.json();
   if (!res.ok) throw new Error(`Claude: ${j.error?.message || res.status}`);
   const raw = (j.content || []).map((c: any) => c.text || "").join("");
-  const o = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+  // Take the JSON object out of the reply. If it was cut short or wrapped in other words, read the fields one by one instead.
+  let o: any = {};
+  const a = raw.indexOf("{"), b = raw.lastIndexOf("}");
+  try { o = JSON.parse(raw.slice(a, b + 1)); }
+  catch (_) {
+    for (const k of ["what", "when", "do", "cost", "date", "time"]) { const m = raw.match(new RegExp(`"${k}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`)); if (m) o[k] = m[1]; }
+    o.suspicious = /"suspicious"\s*:\s*true/.test(raw);
+    if (!Object.keys(o).some((k) => k !== "suspicious" && o[k])) throw new Error(`the summary came back unreadable (${raw.length} characters, stopped for ${j.stop_reason})`);
+  }
   return { o, usage: j.usage || {} };
 }
 // Returns the tokens used. Changes d in place: adds d.summary, may fill in a missing date, or sets d.flagged.
