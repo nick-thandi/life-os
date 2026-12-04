@@ -278,16 +278,22 @@
     const flagged = (a.actions || []).filter((x) => !x.undone_at && (x.kind === "suggested" || x.kind === "flagged"));
     $.waiting.innerHTML = "";
     if (!p.proposals.length && !flagged.length) return;
+    // Mine to decide, and ones I have already said yes to that are waiting for the other parent.
+    const toDecide = p.proposals.filter((x) => x.can_decide), sent = p.proposals.filter((x) => !x.can_decide);
+    const others = (x) => (x.needs || []).filter((l) => x.approvals[l] !== true).map((l) => NAME[l] || l).join(" and ");
+    const mineCount = toDecide.length + flagged.length;
     const sec = document.createElement("section");
     sec.className = "card tone-high";
-    sec.innerHTML = '<div class="card-head"><span class="head-text"><span class="name">Waiting for you</span></span><span class="count">' + (p.proposals.length + flagged.length) + "</span></div>";
+    sec.innerHTML = '<div class="card-head"><span class="head-text"><span class="name">' + (mineCount ? "Waiting for you" : "Waiting for " + (others(sent[0]) || "a yes")) + '</span></span><span class="count">' + (mineCount || sent.length) + "</span></div>";
     const ul = document.createElement("ul");
-    p.proposals.forEach((x) => {
-      const waitingOn = (x.needs || []).filter((l) => x.approvals[l] !== true).map((l) => NAME[l] || l);
-      const lines = [x.why ? "Why: " + x.why : "", x.cost ? "Cost: " + x.cost : ""].concat((x.facts || []).map((f) => "Trade-off: " + f), ["If approved: the change above is made on the calendar", "Needs: " + (x.needs || []).map((l) => NAME[l] || l).join(" and ") + (x.can_decide ? "" : " (waiting for " + waitingOn.join(" and ") + ")") + ", asked by " + (NAME[x.from] || x.from)]);
-      const btns = x.can_decide ? [["Approve", () => ask.decide(x.id, true), "approve"], ["Reject", () => ask.decide(x.id, false)], ["Talk it through", () => talk(x.summary + " (" + (x.facts || []).join(" ") + ")")]] : [];
+    toDecide.forEach((x) => {
+      // Short on purpose: the cost line is the trade-off. Only a cut to time together is spelled out as well.
+      const together = (x.facts || []).filter((f) => /time together/i.test(f)).map((f) => "Time together: " + f.replace(/^(Cuts|Moves your time together)/, (m) => m === "Cuts" ? "cuts" : "moves").replace(" from your time together", "").replace(/ Your rule is.*$/, ""));
+      const lines = [x.why ? "Why: " + x.why : "", x.cost ? "Cost: " + x.cost : ""].concat(together, ["Needs: " + (x.needs || []).map((l) => NAME[l] || l).join(" and ")]);
+      const btns = [["Approve", () => ask.decide(x.id, true), "approve"], ["Reject", () => ask.decide(x.id, false)], ["Talk it through", () => talk(x.summary + " (" + (x.facts || []).join(" ") + ")")]];
       ul.appendChild(waitRow(x.summary, lines, btns));
     });
+    sent.forEach((x) => ul.appendChild(waitRow(x.summary, [(x.approvals[p.me] === true ? "You approved. " : "") + "Waiting for " + (others(x) || "a yes") + "."], [])));
     flagged.forEach((x) => {
       const d = x.details || {}, body = d.body || null;
       const title = String((body && body.summary) || x.summary).replace(/^(Needs you|Would [^:]+):\s*/i, "");
