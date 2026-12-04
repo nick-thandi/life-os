@@ -38,7 +38,9 @@
   // Which area is showing ("" = all, "none" = tickets with no area) and which priority cards are folded away. Remembered per device.
   const store = { get: (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } } };
   let area = store.get("lifeos.intray.area", "");
-  const shut = new Set(store.get("lifeos.intray.shut", []));
+  // Everything is folded when the page opens; what you unfold stays open only for this visit.
+  const unfolded = new Set();
+  let chatOpen = false, sentOpen = false;
   function chips() {
     const present = (tasks.TAGS || []).filter((g) => items.some((t) => t.tag === g));
     const none = items.filter((t) => !t.tag).length;
@@ -78,7 +80,7 @@
       const cleared = sessionStorage.getItem("lifeos.intray.hadItems") === "1";
       $.list.innerHTML = cleared
         ? '<div class="state"><h3>All clear</h3><p>Everything in the tray is done or scheduled.</p></div>'
-        : '<div class="state"><h3>Nothing in the tray yet</h3><p>Type or say the first thing on your mind: "Book the dentist, high, health, 10 min".</p></div>';
+        : '<div class="state"><h3>Nothing in the tray yet</h3><p>Type or say the first thing on your mind: "Call the plumber, Friday, 15 minutes".</p></div>';
       return;
     }
     try { sessionStorage.setItem("lifeos.intray.hadItems", "1"); } catch (e) { /* ignore */ }
@@ -97,10 +99,10 @@
       const group = shown.filter((t) => (t.priority || "") === key);
       if (!group.length) continue;
       const sec = document.createElement("section");
-      const isShut = shut.has(key || "backlog");
+      const isShut = !unfolded.has(key || "backlog");
       sec.className = "card tone-" + (key || "sort") + (isShut ? " shut" : " unfolded");
       sec.innerHTML = '<button type="button" class="card-head sec-toggle" aria-expanded="' + !isShut + '"><span class="head-text"><span class="name">' + label + '</span></span><span class="count">' + group.length + '</span><span class="chev" aria-hidden="true"></span></button>';
-      sec.querySelector(".sec-toggle").onclick = () => { const k = key || "backlog"; shut.has(k) ? shut.delete(k) : shut.add(k); store.set("lifeos.intray.shut", [...shut]); render(); };
+      sec.querySelector(".sec-toggle").onclick = () => { const k = key || "backlog"; unfolded.has(k) ? unfolded.delete(k) : unfolded.add(k); render(); };
       const ul = document.createElement("ul");
       for (const t of group) {
         const li = document.createElement("li");
@@ -214,9 +216,12 @@
     if (!thread.length && !busy) return;
     const head = document.createElement("div");
     head.className = "chat-head";
-    head.innerHTML = "<strong>Life OS</strong><button type='button'>Start again</button>";
-    head.querySelector("button").onclick = () => { ask.reset(); renderChat(); };
+    head.innerHTML = "<button type='button' class='chat-toggle' aria-expanded='" + chatOpen + "'><strong>Chat with Life OS</strong><span class='count'>" + thread.length + "</span><span class='chev' aria-hidden='true'></span></button>" + (chatOpen ? "<button type='button' class='again'>Start again</button>" : "");
+    head.querySelector(".chat-toggle").onclick = () => { chatOpen = !chatOpen; renderChat(); };
+    if (chatOpen) head.querySelector(".again").onclick = () => { ask.reset(); renderChat(); };
     $.chat.appendChild(head);
+    $.chat.classList.toggle("shut", !chatOpen);
+    if (!chatOpen) return;
     thread.slice(-8).forEach((m) => {
       const d = document.createElement("div");
       d.className = "msg " + (m.role === "user" ? "me" : "os");
@@ -234,6 +239,7 @@
     busy = true; if ($.send) $.send.disabled = true;
     // Show the message at once, with "Working on it".
     const pending = ask.send(text);
+    chatOpen = true; // you need to see the answer
     renderChat();
     try { await pending; $.status.textContent = "Done"; }
     catch (e) {
@@ -282,9 +288,21 @@
     const toDecide = p.proposals.filter((x) => x.can_decide), sent = p.proposals.filter((x) => !x.can_decide);
     const others = (x) => (x.needs || []).filter((l) => x.approvals[l] !== true).map((l) => NAME[l] || l).join(" and ");
     const mineCount = toDecide.length + flagged.length;
+    if (sent.length) {
+      // Already approved by you, waiting for the other parent: folded away, nothing for you to do.
+      const s2 = document.createElement("section");
+      s2.className = "card tone-sort" + (sentOpen ? " unfolded" : " shut");
+      s2.innerHTML = '<button type="button" class="card-head sec-toggle" aria-expanded="' + sentOpen + '"><span class="head-text"><span class="name">Waiting for ' + esc(others(sent[0]) || "a yes") + '</span></span><span class="count">' + sent.length + '</span><span class="chev" aria-hidden="true"></span></button>';
+      s2.querySelector(".sec-toggle").onclick = () => { sentOpen = !sentOpen; loadWaiting(); };
+      const u2 = document.createElement("ul");
+      sent.forEach((x) => u2.appendChild(waitRow(x.summary, [(x.approvals[p.me] === true ? "You approved. " : "") + "Waiting for " + (others(x) || "a yes") + "."], [])));
+      s2.appendChild(u2);
+      $.waiting.appendChild(s2);
+    }
+    if (!mineCount) return;
     const sec = document.createElement("section");
     sec.className = "card tone-high";
-    sec.innerHTML = '<div class="card-head"><span class="head-text"><span class="name">' + (mineCount ? "Waiting for you" : "Waiting for " + (others(sent[0]) || "a yes")) + '</span></span><span class="count">' + (mineCount || sent.length) + "</span></div>";
+    sec.innerHTML = '<div class="card-head"><span class="head-text"><span class="name">Waiting for you</span></span><span class="count">' + mineCount + "</span></div>";
     const ul = document.createElement("ul");
     toDecide.forEach((x) => {
       // Short on purpose: the cost line is the trade-off. Only a cut to time together is spelled out as well.
@@ -293,7 +311,6 @@
       const btns = [["Approve", () => ask.decide(x.id, true), "approve"], ["Reject", () => ask.decide(x.id, false)], ["Talk it through", () => talk(x.summary + " (" + (x.facts || []).join(" ") + ")")]];
       ul.appendChild(waitRow(x.summary, lines, btns));
     });
-    sent.forEach((x) => ul.appendChild(waitRow(x.summary, [(x.approvals[p.me] === true ? "You approved. " : "") + "Waiting for " + (others(x) || "a yes") + "."], [])));
     flagged.forEach((x) => {
       const d = x.details || {}, body = d.body || null;
       const title = String((body && body.summary) || x.summary).replace(/^(Needs you|Would [^:]+):\s*/i, "");
@@ -322,7 +339,7 @@
       ul.appendChild(waitRow(title, lines, btns, link));
     });
     sec.appendChild(ul);
-    $.waiting.appendChild(sec);
+    $.waiting.insertBefore(sec, $.waiting.firstChild);
   }
 
   // ---- voice ----
