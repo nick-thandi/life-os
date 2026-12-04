@@ -112,8 +112,9 @@
       '<span class="what"><span class="title">' + esc(p.what) + (st === "now" ? ' <span class="badge">Now</span>' : "") + "</span>" +
       (sup ? '<span class="sup">' + esc(sup) + "</span>" : "") +
       // The briefing saved with a task or a dated entry from email: what it is, what to do, what it costs.
-      String(e.description || "").split("\n").filter((l) => /^(What|Do|Cost): \S/.test(l)).map((l) => '<span class="sup brief">' + esc(l).replace(/^(\w+):/, "<b>$1:</b>") + "</span>").join("") + "</span>" +
-      (showWho ? avatars(p.ids) : "");
+      String(e.description || "").split("\n").filter((l) => /^(What|Do|Cost): \S/.test(l)).map((l) => '<span class="sup brief">' + esc(l).replace(/^(\w+):/, "<b>$1:</b>") + "</span>").join("") +
+      // Who is involved sits on its own line under the text, so the words keep the full width.
+      (showWho ? avatars(p.ids) : "") + "</span>";
     if (task) {
       li.classList.add("task");
       if (task.status === "done") li.classList.add("ticked");
