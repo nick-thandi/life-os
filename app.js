@@ -165,9 +165,9 @@
     b.onclick = () => fn(b);
     return b;
   }
-  // "Not doing this" asks once more on the same button, so a slip of the thumb changes nothing.
+  // "Drop" asks once more on the same button, so a slip of the thumb changes nothing.
   function dropButton(t) {
-    return taskButton("Not doing this", "", (b) => { if (b.dataset.sure) act("drop", t, b); else { b.dataset.sure = "1"; b.textContent = "Tap again to confirm"; } });
+    return taskButton("Drop", "", (b) => { if (b.dataset.sure) act("drop", t, b); else { b.dataset.sure = "1"; b.textContent = "Tap again to confirm"; } });
   }
   function taskCards(now) {
     if (!sameDay(viewDate, now) || !tasks.length) return null;

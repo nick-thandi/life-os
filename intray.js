@@ -11,6 +11,8 @@
   let items = [];
   const fb = window.LifeOSFeedback;
   let other = null;   // the other parent, for "Send to ..."
+  let dropping = null; // id of the ticket whose "Why drop it?" box is open
+  const DROP_REASONS = [{ label: "Already done" }, { label: "Not needed" }, { label: "Duplicate" }, { label: "Junk from this sender", junk: true }];
   let toast = null;   // { text, undo } shown above the list after an action
   let toastTimer = null;
   function say(text, undo) {
@@ -113,7 +115,11 @@
           (notes && isOpen ? '<span class="sup notes">' + notes + "</span>" : "") +
           (isOpen && fb ? '<div class="tk-actions"><span class="sup">Priority</span><div class="pri-row">' +
             tasks.PRIORITIES.map((p) => '<button type="button" data-pri="' + p + '"' + (t.priority === p ? ' class="active" aria-pressed="true"' : ' aria-pressed="false"') + ">" + PRI_LABEL[p] + "</button>").join("") +
-            '</div><div class="act-row">' + (other ? '<button type="button" class="send">Send to ' + esc(other.name) + "</button>" : "") + '<button type="button" class="nouse">Not useful</button></div>' +
+            '</div><div class="act-row">' + (other ? '<button type="button" class="send">Send to ' + esc(other.name) + "</button>" : "") + '<button type="button" class="nouse">Drop</button></div>' +
+            (dropping === t.id ? '<div class="drop-box"><span class="sup">Why drop it? Life OS learns from your reason.</span><div class="chip-row">' +
+              DROP_REASONS.map((r, i) => '<button type="button" class="chip" data-reason="' + i + '" aria-pressed="false">' + r.label + "</button>").join("") +
+              '</div><input type="text" class="drop-why" maxlength="200" placeholder="Or say why in a few words" aria-label="Why drop it"><span class="sup drop-hint"></span>' +
+              '<div class="act-row"><button type="button" class="drop-go">Drop it</button><button type="button" class="drop-cancel">Keep it</button></div></div>' : "") +
             (/Sender not recognised/.test(t.notes || "") ? '<div class="act-row"><button type="button" class="trust">Trust this sender</button></div><span class="sup trust-note"></span>' : "") + "</div>" : "") + "</div>" +
           '<span class="chev' + (isOpen ? " up" : "") + '" aria-hidden="true"></span>';
         li.querySelectorAll("[data-pri]").forEach((b) => { b.onclick = () => { const to = b.dataset.pri, from = t.priority || ""; if (to === from) return; act(li, async () => {
@@ -141,14 +147,30 @@
           await tasks.complete(t.id, t.listId); items = items.filter((x) => x.id !== t.id);
           say("Sent to " + (r.to || other.name) + "'s in-tray.", async () => { await fb.post({ undo: r.id }); await tasks.reopen(t.id, t.listId); });
         });
-        if (noB) noB.onclick = () => act(li, async () => {
-          const r = await fb.post({ not_useful: { title: t.title, notes: t.notes } });
-          await tasks.complete(t.id, t.listId); items = items.filter((x) => x.id !== t.id);
-          const msg = r.muted ? "Removed. That's " + r.count + " from " + r.sender + " marked not useful, so it's now muted for you."
-            : (r.protected && r.count >= 3) ? "Removed. " + r.sender + " is on the known list, so Life OS won't mute it on its own."
-            : "Removed.";
-          say(msg, async () => { await fb.post({ undo: r.id }); await tasks.reopen(t.id, t.listId); });
-        });
+        // Drop: asks why first. The reason is kept and read by Life OS when it sorts similar mail later.
+        if (noB) noB.onclick = () => { dropping = dropping === t.id ? null : t.id; render(); };
+        const box = li.querySelector(".drop-box");
+        if (box) {
+          const why = box.querySelector(".drop-why"), hint = box.querySelector(".drop-hint");
+          let junk = false;
+          box.querySelectorAll(".chip").forEach((c) => { c.onclick = () => {
+            const r = DROP_REASONS[+c.dataset.reason], on = c.getAttribute("aria-pressed") !== "true";
+            box.querySelectorAll(".chip").forEach((x) => { x.setAttribute("aria-pressed", "false"); x.classList.remove("active"); });
+            if (on) { c.setAttribute("aria-pressed", "true"); c.classList.add("active"); }
+            why.value = on ? r.label : ""; junk = on && !!r.junk;
+            hint.textContent = junk ? "Three junk drops from one sender mutes that sender for you." : "";
+          }; });
+          why.oninput = () => { if (!DROP_REASONS.some((r) => r.label === why.value)) { box.querySelectorAll(".chip").forEach((x) => { x.setAttribute("aria-pressed", "false"); x.classList.remove("active"); }); junk = false; hint.textContent = ""; } };
+          box.querySelector(".drop-cancel").onclick = () => { dropping = null; render(); };
+          box.querySelector(".drop-go").onclick = () => act(li, async () => {
+            const r = await fb.post({ drop: { title: t.title, notes: t.notes, reason: why.value.trim(), junk } });
+            await tasks.complete(t.id, t.listId); items = items.filter((x) => x.id !== t.id); dropping = null;
+            const msg = r.muted ? "Dropped. That's " + r.count + " junk drops from " + r.sender + ", so it's now muted for you."
+              : (r.protected && r.count >= 3) ? "Dropped. " + r.sender + " is on the known list, so Life OS won't mute it on its own."
+              : "Dropped.";
+            say(msg, async () => { await fb.post({ undo: r.id }); await tasks.reopen(t.id, t.listId); });
+          });
+        }
         li.querySelector(".done").onclick = async () => {
           li.classList.add("gone");
           try { await tasks.complete(t.id, t.listId); items = items.filter((x) => x.id !== t.id); render(); }
