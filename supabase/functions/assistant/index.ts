@@ -7,6 +7,7 @@
 //   POST /assistant { messages: [{ role, content }] } -> { reply, did: [..] }
 //   GET  /assistant                                   -> { me, proposals: [..] }   (waiting for a yes)
 //   POST /assistant { decide: { id, approve } }       -> { ok, status }
+// When one parent adds an entry that names the other ("Mum: pack the school bag"), the other is sent a notification.
 // Identity: the app's Google access token, verified with Google (as in activity and feedback).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -206,6 +207,13 @@ Deno.serve(async (req) => {
           const hit = s && e ? await overlaps(payload.summary, s, e) : { facts: [], needs: new Set<string>() };
           if (hit.facts.length) { res.push(await propose("add", `Add ${payload.summary}, ${say(s!)}`, ev.why, ev.cost, hit.facts, hit.needs, change)); continue; }
           did.push(await carryOut({ kind: "add", change })); res.push(`added: ${payload.summary}`);
+          // Tell the other parent at once when an entry names them (a job or event added for them). Whole-family entries are not announced.
+          if (/^[^:]{1,24}:/.test(payload.summary) && !/^family\s*:/i.test(payload.summary)) {
+            for (const l of parents(payload.summary).filter((x) => x !== me.label)) {
+              const a = (accounts || []).find((x: any) => x.label === l);
+              if (a) await sb.from("push_queue").insert({ account_id: a.id, title: `${SHORT[me.label] || "Life OS"} added something for you`, body: `${payload.summary.replace(/^[^:]{1,24}:\s*/, "")} · ${s ? say(s) : String(ev.start).slice(0, 10)}`.slice(0, 200), url: APP });
+            }
+          }
         } catch (e) { res.push(`FAILED: ${payload.summary} (${(e as Error).message})`); }
       }
       return res.join("\n") || "Nothing to add.";
