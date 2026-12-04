@@ -171,7 +171,10 @@
   }
   function taskCards(now) {
     if (!sameDay(viewDate, now) || !tasks.length) return null;
-    const open = tasks.filter((t) => t.status === "open");
+    // On a parent's phone only that parent's own tasks ask for an action. The TV (family account) shows them all.
+    const me = (data.label && data.label()) || "";
+    const mine = (t) => (me !== "dad" && me !== "mum") || t.owner === me;
+    const open = tasks.filter((t) => t.status === "open" && mine(t));
     const pinned = open.filter((t) => t.pinned);
     const late = open.filter((t) => !t.pinned && t.end && new Date(t.end) < now);
     const moved = open.filter((t) => !t.pinned && t.moved_at && now - new Date(t.moved_at) < 18 * 3600000 && new Date(t.end) >= now);
@@ -182,8 +185,8 @@
     for (const t of pinned) {
       const c = document.createElement("section");
       c.className = "task-card urgent";
-      c.innerHTML = "<strong>" + esc(WHY[t.reason] || "Needs one of you") + "</strong><span class='t'>" + esc(who(t) + t.title) + "</span>" +
-        "<span class='sup'>" + esc([t.start ? "Now set for " + fmtWhen(t.start) : "Not on the calendar yet", t.due ? "due " + fmtWhen(t.due) : "", "shown on both phones until one of you deals with it"].filter(Boolean).join(" · ")) + "</span>";
+      c.innerHTML = "<strong>" + esc(WHY[t.reason] || "Needs you") + "</strong><span class='t'>" + esc(who(t) + t.title) + "</span>" +
+        "<span class='sup'>" + esc([t.start ? "Now set for " + fmtWhen(t.start) : "Not on the calendar yet", t.due ? "due " + fmtWhen(t.due) : ""].filter(Boolean).join(" · ")) + "</span>";
       if (!tv) {
         const btns = document.createElement("div"); btns.className = "btns";
         btns.appendChild(taskButton("Done", "primary", (b) => act("done", t, b)));
