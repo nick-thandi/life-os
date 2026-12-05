@@ -22,6 +22,10 @@ window.LIFE_OS_CONFIG = {
   familyAvatar: "🏡",
   // Words that mean several people at once, e.g. "Routine: kids' bath".
   groups: { kids: ["kini", "pooks"], children: ["kini", "pooks"] },
+  // Entries with no person at the front ("Baba arrives: ...", "School closed: ...", "Renewal check: ...") go on the
+  // cards of anyone the text names, anyone these words point to, and always the adults.
+  adults: ["dad", "mum"],
+  cardHints: { kini: ["school"], pooks: ["nursery"] },
 
 
   // Event titles starting with any of these are treated as routine and are

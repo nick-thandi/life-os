@@ -62,7 +62,7 @@
   // Splits "Mum and Dad: date night (bring coats)" into who, what and a detail.
   function parse(e) {
     if (e._p) return e._p;
-    let t = e.title.trim(), ids = [], routine = false;
+    let t = e.title.trim(), ids = [], routine = false, everyone = false;
     const m = t.match(/^([^:]{1,24}):\s*(.+)$/);
     if (m) {
       const head = m[1].trim();
@@ -70,7 +70,7 @@
       else {
         const parts = head.split(/\s*(?:,|&|\+|\band\b)\s*/i).map(personId);
         if (parts.length && parts.every(Boolean)) { ids = parts; t = m[2]; }
-        else if (head.toLowerCase() === "family") { t = m[2]; }
+        else if (head.toLowerCase() === "family") { t = m[2]; everyone = true; }
       }
     } else if (cfg.routinePrefixes.some((r) => t.toLowerCase().startsWith(r))) routine = true;
     // A group word first ("Routine: kids' bath" is both children), so that anyone named after it is added too.
@@ -84,6 +84,17 @@
       if (ids.length && p.prefixes.some((pre) => new RegExp("(with|\\+|and|&)\\s+" + pre + "(\\b|'s)", "i").test(t))) ids.push(p.id);
     }
     if (!ids.length && e.owner) ids = [e.owner];
+    // Nobody named at the front. There is no shared card: "Family: ..." goes on every person's card; anything else
+    // goes to whoever the text names (and Kini for school things, Pooks for nursery things) plus both parents,
+    // so an entry with no owner can never go unseen.
+    if (!ids.length) {
+      if (everyone) ids = cfg.people.map((p) => p.id);
+      else {
+        const hints = cfg.cardHints || {};
+        ids = cfg.people.filter((p) => p.prefixes.concat(hints[p.id] || []).some((w) => new RegExp("\\b" + w + "(\\b|'s)", "i").test(t))).map((p) => p.id);
+        for (const a of cfg.adults || []) if (!ids.includes(a)) ids.push(a);
+      }
+    }
     let detail = "";
     const d = t.match(/^(.*?)\s*\((.+)\)\s*$/);
     if (d && d[1]) { t = d[1]; detail = d[2]; }
@@ -295,7 +306,7 @@
     cfg.people.forEach((p) => (groups[p.id] = []));
     everything().forEach((e) => peopleFor(e).forEach((id) => groups[id].push(e)));
     const me = meId();
-    const cards = [{ id: "family", name: "Everyone" }].concat(cfg.people).sort((a, b) => (b.id === me) - (a.id === me));
+    const cards = cfg.people.slice().sort((a, b) => (b.id === me) - (a.id === me));
     if (me && !render.opened) { expanded.add(me); render.opened = true; }
     for (const c of cards) { if (c.id === "family" && !groups.family.length) continue; $.board.appendChild(card(c, groups[c.id], now, wide() || expanded.has(c.id))); }
   }
