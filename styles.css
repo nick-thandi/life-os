@@ -307,7 +307,6 @@ details.hint p { margin: 0 0 var(--space-2); }
 .task-card .line { border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); padding-top: var(--space-3); margin-top: var(--space-2); display: grid; gap: var(--space-1); }
 .task-card .btns { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .task-card .btns button { flex: 1 1 auto; min-height: var(--tap); border-radius: var(--radius-pill); border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); background: var(--surface); color: var(--ink); font-weight: 600; padding: 0 var(--space-4); }
-.task-card .btns button.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 body.tv .ev.task { grid-template-columns: 1fr auto; }
 
 /* Three tabs; the In-tray's conversation and the cards waiting for a yes */
