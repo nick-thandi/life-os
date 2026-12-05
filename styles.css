@@ -205,7 +205,7 @@ body.tv .card-head .summary { display: none; }
 .tk.act .btns { grid-column: 2; display: flex; gap: var(--space-2); margin-top: var(--space-2); }
 .tk.act .btns:empty { display: none; }
 .tk.act button { min-height: 36px; border-radius: var(--radius-pill); padding: 0 var(--space-4); border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent); background: var(--surface); color: var(--ink); font-weight: 600; }
-.tk.act button.approve { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+/* Approve looks like every other choice on the card (Nick, 5 Dec: a dark button read as already chosen). */
 .note { margin: 0; color: var(--ink-2); font-size: var(--fs-caption); }
 details.hint summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; }
 .add button.go { background: var(--ink); color: var(--bg); border-color: var(--ink); }
