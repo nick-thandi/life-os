@@ -195,8 +195,8 @@
       gate(false);
       render();
     } catch (e) {
-      if (String(e.message).includes("not signed in")) gate(true, "Sign in with your own Google account (or the family account on the TV) to see your in-tray.");
-      else $.status.textContent = "Could not update: " + e.message;
+      if (String(e.message).includes("not signed in") && !data.hasSession()) gate(true, "Sign in with your own Google account (or the family account on the TV) to see your in-tray.");
+      else { $.status.textContent = "Can't reach Life OS right now. Trying again…"; setTimeout(load, 15000); }
     }
   }
 
@@ -384,7 +384,7 @@
   (async function start() {
     if (data.mode() !== "google") { gate(true, "The in-tray needs the Google sign-in; demo mode has no in-tray."); $.signin.hidden = true; return; }
     const ok = await data.signInSilently();
-    if (!ok) gate(true, "Sign in with your own Google account (or the family account on the TV) to see your in-tray.");
+    if (!ok && !data.hasSession()) gate(true, "Sign in with your own Google account (or the family account on the TV) to see your in-tray.");
     await load();
     renderChat();
     loadWaiting();
@@ -392,5 +392,6 @@
     const about = new URLSearchParams(location.search).get("ask");
     if (about && ok) { history.replaceState(null, "", location.pathname); talk(about.slice(0, 300)); }
     setInterval(() => { load(); loadWaiting(); }, 5 * 60000);
+    window.addEventListener("lifeos:resume", () => { load(); loadWaiting(); });
   })();
 })();

@@ -77,11 +77,27 @@
     await new Promise(() => {}); // navigation takes over
   }
 
+  // A phone that has just woken up often has no network for a second or two, so a failed request is tried
+  // again before giving up. Only a refused session (401) means the person must sign in again.
   async function signInSilently() {
     if (mode() === "demo") return true;
     if (isSignedIn()) return true;
-    try { return await fetchToken(); } catch (e) { return false; }
+    for (let i = 0; i < 3; i++) {
+      try { return await fetchToken(); } catch (e) { if (i < 2) await new Promise((r) => setTimeout(r, 1500 * (i + 1))); }
+    }
+    return false;
   }
+  // When the app comes back to the screen (or the network returns), get a fresh pass and tell the page to reload,
+  // so a page left open overnight never sits on a stale "Sign in" screen.
+  let lastResume = 0;
+  async function resume() {
+    if (mode() !== "google" || !session || Date.now() - lastResume < 20000) return;
+    lastResume = Date.now();
+    if (await signInSilently()) window.dispatchEvent(new Event("lifeos:resume"));
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") resume(); });
+  window.addEventListener("online", resume);
+  window.addEventListener("pageshow", (e) => { if (e.persisted) resume(); });
 
   function signOut() {
     if (session) fetch(cfg.brainUrl + "/app-login/logout", { method: "POST", headers: { Authorization: "Bearer " + session } }).catch(() => {});

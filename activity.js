@@ -136,14 +136,19 @@
   function gate(on, msg) { $.gate.hidden = !on; $.main.hidden = on; if (msg) $.gateMsg.textContent = msg; }
   async function load() {
     try { $.status.textContent = "Updating…"; const res = await act.list(); $.status.textContent = res.me; gate(false); render(res); await renderFeedback(); }
-    catch (e) { if (String(e.message).includes("not signed in")) gate(true, "Sign in with your own Google account to see what the brain did."); else $.status.textContent = "Could not update: " + e.message; }
+    catch (e) {
+      // Signed in on this phone but could not reach Life OS (asleep, no signal): keep the page, try again shortly.
+      if (String(e.message).includes("not signed in") && !data.hasSession()) gate(true, "Sign in with your own Google account to see what Life OS did.");
+      else { $.status.textContent = "Can't reach Life OS right now. Trying again…"; setTimeout(load, 15000); }
+    }
   }
   $.signin.onclick = async () => { try { await data.signIn(); await load(); } catch (e) { $.gateMsg.textContent = "Sign-in did not complete: " + e.message; } };
   (async function start() {
     if (data.mode() !== "google") { gate(true, "Activity needs the Google sign-in."); $.signin.hidden = true; return; }
     const ok = await data.signInSilently();
-    if (!ok) gate(true, "Sign in with your own Google account to see what the brain did.");
+    if (!ok && !data.hasSession()) gate(true, "Sign in with your own Google account to see what Life OS did.");
     await load();
     setInterval(load, 2 * 60000);
+    window.addEventListener("lifeos:resume", load);
   })();
 })();

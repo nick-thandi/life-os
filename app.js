@@ -387,10 +387,11 @@
       showGate(false);
       render();
     } catch (err) {
-      if (String(err.message).includes("not signed in")) {
+      if (String(err.message).includes("not signed in") && !data.hasSession()) {
         showGate(true, "Sign in with Google (your own account on your phone, the family account on the TV) to see today.");
       } else {
-        $.status.textContent = "Could not update: " + err.message;
+        $.status.textContent = "Can't reach Life OS right now. Trying again…";
+        setTimeout(load, 15000);
       }
     }
   }
@@ -422,7 +423,7 @@
     if (window.__lifeosSignInError) showGate(true, "Sign-in did not complete: " + window.__lifeosSignInError);
     if (data.mode() === "google") {
       const ok = await data.signInSilently();
-      if (!ok) {
+      if (!ok && !data.hasSession()) {
         showGate(true, "Sign in with Google (your own account on your phone, the family account on the TV) to see today.");
       }
     }
@@ -432,6 +433,12 @@
       $.clock.textContent = fmtTime(new Date());
       render();
     }, 30000);
+    // Back on screen after a while (phone woken, app reopened): show today, not the day the page was left on.
+    window.addEventListener("lifeos:resume", () => {
+      const today = startOfDay(new Date());
+      if (!sameDay(today, viewDate) && viewDate < today && !document.body.dataset.pinned) viewDate = today;
+      load();
+    });
     refreshTimer = setInterval(async () => {
       if (data.mode() === "google" && !data.isSignedIn()) await data.signInSilently();
       load();
