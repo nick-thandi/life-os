@@ -277,6 +277,14 @@
       if (ids.length === 1 && off.has(ids[0]) && WORK.test(e.title.replace(/^[^:]{1,24}:/, ""))) return false;
       if (noSchool && /^school$/i.test(what)) return false;
       if (noNursery && /^nursery$/i.test(what)) return false;
+      // Tags anyone can type in an entry's description on the calendar.
+      const note = String(e.description || "");
+      if (noSchool && /term[- ]time only/i.test(note)) return false;
+      if (off.size && /work(ing)?[- ]days? only/i.test(note)) return false;
+      // Kini does not go to Chacha's when school is closed (a pick-up that also covers Pooks stays).
+      if (noSchool && /\bchacha/i.test(e.title) && !/\b(pooks|summer|nursery)\b/i.test(e.title)) return false;
+      // A child is not "with Nani" or "with Baba" for the day when a parent is at home.
+      if (off.size && /^[^:]{1,24}:\s*with\s+(nani|baba|bibi|masi|chacha)\b/i.test(e.title.trim())) return false;
       // Helpers do not come on a day either parent is off work.
       if (off.size && /^[^:]{1,24}\barrives\s*:/i.test(e.title.trim())) return false;
       // A school or nursery run goes only when every place it names is closed.
