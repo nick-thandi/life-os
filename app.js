@@ -277,7 +277,9 @@
       if (ids.length === 1 && off.has(ids[0]) && WORK.test(e.title.replace(/^[^:]{1,24}:/, ""))) return false;
       if (noSchool && /^school$/i.test(what)) return false;
       if (noNursery && /^nursery$/i.test(what)) return false;
-      // A school or nursery run goes only when every place it names is closed. Helpers arriving are left alone.
+      // Helpers do not come on a day either parent is off work.
+      if (off.size && /^[^:]{1,24}\barrives\s*:/i.test(e.title.trim())) return false;
+      // A school or nursery run goes only when every place it names is closed.
       if (/\b(drop-off|pick-up|run)\b/i.test(e.title) && !/\barrives\b/i.test(e.title)) {
         const sch = /\bschool\b/i.test(e.title), nur = /\bnursery\b/i.test(e.title);
         if ((sch || nur) && (!sch || noSchool) && (!nur || noNursery)) return false;
@@ -291,7 +293,8 @@
     for (const n of NOTES) {
       const vals = events.concat(ownEvents).filter((e) => noteKind(e) === n).map((e) => e.title.trim().replace(n[1], "").trim()).filter(Boolean);
       // No calendar entry for the day: fall back to the weekly lists in config.js (0 = Sunday).
-      const fallback = ((n[0] === "menu" ? cfg.menu : cfg.helpers) || {})[viewDate.getDay()];
+      const parentOff = events.concat(ownEvents).some((e) => e.allDay && OFF.test(e.title));
+      const fallback = n[0] === "helper" && parentOff ? "" : ((n[0] === "menu" ? cfg.menu : cfg.helpers) || {})[viewDate.getDay()];
       if (vals.length) out.push({ label: n[2], icon: n[3], value: [...new Set(vals)].join(", ") });
       else if (fallback) out.push({ label: n[2], icon: n[3], value: fallback });
     }

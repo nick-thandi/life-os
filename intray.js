@@ -41,6 +41,7 @@
   // Everything is folded when the page opens; what you unfold stays open only for this visit.
   const unfolded = new Set();
   let chatOpen = false, sentOpen = false;
+  let foldTimer = null;
   function chips() {
     const present = (tasks.TAGS || []).filter((g) => items.some((t) => t.tag === g));
     const none = items.filter((t) => !t.tag).length;
@@ -241,7 +242,8 @@
     const pending = ask.send(text);
     chatOpen = true; // you need to see the answer
     renderChat();
-    try { await pending; $.status.textContent = "Done"; }
+    let finished = [];
+    try { const r = await pending; $.status.textContent = "Done"; finished = ((r && r.did) || []).filter((d) => /^(Calendar|Ticket|Moved)/.test(d)); }
     catch (e) {
       $.input.value = text;
       if (String(e.message).includes("not signed in")) gate(true, "Sign in with your own Google account to use Life OS."); else $.status.textContent = "Could not send: " + e.message;
@@ -249,6 +251,16 @@
     busy = false; if ($.send) $.send.disabled = false;
     renderChat();
     load(); loadWaiting();
+    // Settled (something was added or moved): leave the confirmation on screen for a moment, then fold the chat
+    // away and keep a one-line confirmation above the list. Still mid-conversation (a question, a clash, or
+    // something sent for approval): the chat stays open.
+    clearTimeout(foldTimer);
+    if (finished.length) foldTimer = setTimeout(() => {
+      if (busy || $.input.value.trim()) return;
+      chatOpen = false; renderChat();
+      say(finished.map((d) => d.replace(/^Calendar: /, "Added to the calendar: ").replace(/^Ticket: /, "Added to your In-tray: ")).join(" · "));
+      render();
+    }, 6000);
   }
   const talk = (about) => sendToLifeOS("Help me sort this out: " + about + ". Give me the best options, with why and what each one costs.");
 
