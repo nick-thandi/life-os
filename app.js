@@ -258,7 +258,34 @@
   // Day notes: calendar entries titled "Helper: ..." or "Menu: ..." are shown as a strip above the cards, not as events.
   const NOTES = [["helper", /^(today'?s\s+)?helper\s*:\s*/i, "Today's helper", "🤝"], ["menu", /^(on\s+the\s+)?(menu|dinner\s+menu)\s*:\s*/i, "On the menu", "🍲"]];
   const noteKind = (e) => NOTES.find((n) => n[1].test(e.title.trim()));
-  function everything() { return events.concat(ownEvents).filter((e) => !noteKind(e)).sort(sortEv); }
+  // Entries that do not apply today are left out: a parent's work entries on a day they are off work, the school
+  // day when school is closed, the nursery day when nursery is closed. The calendar itself is not changed.
+  const WORK = /\b(work|working|london|desk|commute)\b/i, OFF = /\b(off work|annual leave)\b/i;
+  function standsDown(all) {
+    const days = all.filter((e) => e.allDay);
+    const off = new Set(); let noSchool = false, noNursery = false;
+    for (const e of days) {
+      if (OFF.test(e.title)) peopleFor(e).forEach((id) => off.add(id));
+      if (/^school closed/i.test(e.title.trim())) noSchool = true;
+      if (/nursery closed/i.test(e.title)) noNursery = true;
+    }
+    if (!off.size && !noSchool && !noNursery) return all;
+    const isTask = (e) => tasks.some((t) => t.event_id === e.id);
+    return all.filter((e) => {
+      const ids = peopleFor(e), what = parse(e).what;
+      if (OFF.test(e.title) || /closed/i.test(e.title) || isTask(e)) return true;
+      if (ids.length === 1 && off.has(ids[0]) && WORK.test(e.title.replace(/^[^:]{1,24}:/, ""))) return false;
+      if (noSchool && /^school$/i.test(what)) return false;
+      if (noNursery && /^nursery$/i.test(what)) return false;
+      // A school or nursery run goes only when every place it names is closed. Helpers arriving are left alone.
+      if (/\b(drop-off|pick-up|run)\b/i.test(e.title) && !/\barrives\b/i.test(e.title)) {
+        const sch = /\bschool\b/i.test(e.title), nur = /\bnursery\b/i.test(e.title);
+        if ((sch || nur) && (!sch || noSchool) && (!nur || noNursery)) return false;
+      }
+      return true;
+    });
+  }
+  function everything() { return standsDown(events.concat(ownEvents).filter((e) => !noteKind(e))).sort(sortEv); }
   function dayNotes() {
     const out = [];
     for (const n of NOTES) {
