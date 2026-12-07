@@ -277,6 +277,8 @@
       if (ids.length === 1 && off.has(ids[0]) && WORK.test(e.title.replace(/^[^:]{1,24}:/, ""))) return false;
       if (noSchool && /^school$/i.test(what)) return false;
       if (noNursery && /^nursery$/i.test(what)) return false;
+      // No PE on a day school is closed.
+      if (noSchool && /^PE\b/.test(what)) return false;
       // Tags anyone can type in an entry's description on the calendar.
       const note = String(e.description || "");
       if (noSchool && /term[- ]time only/i.test(note)) return false;
