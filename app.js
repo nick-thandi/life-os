@@ -352,7 +352,7 @@
   function card(c, list, now, open) {
     const el = document.createElement("section");
     el.className = "card person-" + c.id + (open ? " open" : "");
-    const left = list.filter((e) => state(e, now) !== "done").length;
+    const left = list.filter((e) => state(e, now) !== "done" && !(e.allDay && !taskFor(e))).length;
     const head = document.createElement(wide() || view === "me" ? "div" : "button");
     head.className = "card-head";
     if (head.tagName === "BUTTON") { head.setAttribute("aria-expanded", String(open)); head.onclick = () => { expanded.has(c.id) ? expanded.delete(c.id) : expanded.add(c.id); render(); }; }
@@ -362,12 +362,43 @@
       (head.tagName === "BUTTON" ? '<span class="chev" aria-hidden="true"></span>' : "");
     el.appendChild(head);
     if (open) {
+      // All-day entries (PE, work from home, off work, school closed) sit in one highlights row; tasks keep a full row.
+      const chips = list.filter((e) => e.allDay && !taskFor(e)), rows = list.filter((e) => !chips.includes(e));
+      if (chips.length) el.appendChild(highlights(chips, c.id));
       const ul = document.createElement("ul");
       if (!list.length) ul.innerHTML = '<li class="empty">Nothing planned</li>';
-      for (const e of list) ul.appendChild(row(e, now, view === "me" ? c.id : c.id));
-      el.appendChild(ul);
+      for (const e of rows) ul.appendChild(row(e, now, c.id));
+      if (rows.length || !list.length) el.appendChild(ul);
     }
     return el;
+  }
+
+  const openChips = new Set();
+  function highlights(chips, cardId) {
+    const box = document.createElement("div");
+    box.className = "highlights";
+    const seen = new Set(), notes = [];
+    for (const e of chips) {
+      const p = parse(e), full = [p.what, p.detail, e.location].filter(Boolean).join(" · ");
+      // The chip carries the short form: "Off work (annual leave)" reads "Off work".
+      const short = p.what.replace(/\s*\([^)]*\)\s*/g, " ").trim() || p.what;
+      if (seen.has(short.toLowerCase())) continue;
+      seen.add(short.toLowerCase());
+      const key = cardId + "|" + e.id, more = full !== short;
+      const chip = document.createElement(more && !tv ? "button" : "span");
+      chip.className = "chip";
+      chip.textContent = short;
+      if (chip.tagName === "BUTTON") {
+        chip.type = "button";
+        chip.setAttribute("aria-expanded", String(openChips.has(key)));
+        chip.onclick = () => { openChips.has(key) ? openChips.delete(key) : openChips.add(key); render(); };
+      }
+      box.appendChild(chip);
+      if (more && openChips.has(key)) { const d = document.createElement("span"); d.className = "chip-more"; d.textContent = full; notes.push(d); }
+    }
+    // The full wording of a tapped chip goes under the row, so the chips stay together.
+    notes.forEach((d) => box.appendChild(d));
+    return box;
   }
 
   function renderViewSwitch() {
