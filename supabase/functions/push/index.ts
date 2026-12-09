@@ -4,6 +4,7 @@
 //   POST { subscribe: PushSubscription } · { unsubscribe: endpoint } · { test: true }   (signed in)
 //   POST { tick: true }               (the 5-minute schedule only) -> sends whatever is due
 // Times per person are in settings.push_times (UK time). Each brief is sent once a day (public.push_log).
+// The briefs follow the same rules as the Today screen: entries that do not apply that day are left out.
 // The signing key is made here on first use and kept in the vault; only its public half is ever shown.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -80,21 +81,53 @@ async function brief(sb: any, acc: any, fam: any, settings: Record<string, any>,
   const start = ukMidnight(date), end = new Date(start.getTime() + 24 * 3600000 + 3600000);
   const p = new URLSearchParams({ timeMin: start.toISOString(), timeMax: end.toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: "250", timeZone: "Europe/London" });
   const lines: string[] = [];
+  // Everything on the day is read first, so the same rules as the Today screen can decide what does not apply:
+  // work entries on a day off, school and nursery entries when they are closed, helpers when a parent is off,
+  // "Term time only" and "Work days only" entries, and home routines during an overnight trip away.
+  type Ev = { title: string; note: string; allDay: boolean; start: Date; end: Date; day: string; time: string; recurring: boolean; own: boolean };
+  const all: Ev[] = [];
   const read = async (a: any, cal: string, own: boolean) => {
     const tok = await googleToken(sb, a.id);
     const j = await (await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal)}/events?${p}`, { headers: { Authorization: `Bearer ${tok}` } })).json();
     for (const e of j.items || []) {
-      const title = String(e.summary || "");
-      const day = (e.start?.dateTime || e.start?.date || "").slice(0, 10);
-      if (day !== date || /^(helper|menu):/i.test(title)) continue;
-      if (own ? /^routine:/i.test(title) : !involves(title, acc.label)) continue;
-      lines.push(`${e.start?.dateTime ? e.start.dateTime.slice(11, 16) : "all day"} ${title}`);
+      if (e.status === "cancelled") continue;
+      const allDay = !e.start?.dateTime;
+      all.push({ title: String(e.summary || ""), note: String(e.description || ""), allDay, start: new Date(e.start?.dateTime || e.start?.date + "T00:00:00Z"), end: new Date(e.end?.dateTime || e.end?.date + "T00:00:00Z"), day: (e.start?.dateTime || e.start?.date || "").slice(0, 10), time: allDay ? "all day" : e.start.dateTime.slice(11, 16), recurring: !!e.recurringEventId, own });
     }
     return tok;
   };
   try { await read(fam, settings.family_calendar || fam.email, false); } catch (_) { /* carry on with what we have */ }
   let ownTok = "";
   try { ownTok = await read(acc, "primary", true); } catch (_) { /* own calendar not readable */ }
+  const OFF = /\b(off work|annual leave)\b/i, WORK = /\b(work|working|london|desk|commute|rugby|train)\b/i;
+  const covers = (e: Ev) => e.allDay && e.start <= start && e.end > start || e.day === date;
+  const days = all.filter((e) => e.allDay && covers(e));
+  const anyOff = days.some((e) => OFF.test(e.title));
+  const meOff = days.some((e) => OFF.test(e.title) && involves(e.title, acc.label));
+  const noSchool = days.some((e) => /^school closed/i.test(e.title.trim())), noNursery = days.some((e) => /nursery closed/i.test(e.title));
+  const isTask = (e: Ev) => /\(Life OS task/.test(e.note);
+  const trip = all.find((e) => !e.allDay && !isTask(e) && (e.own || involves(e.title, acc.label)) && ((!e.recurring && e.end.getTime() - e.start.getTime() >= 8 * 3600000 && uk(e.start).date !== uk(new Date(e.end.getTime() - 1)).date) || /(^|\n)\s*away\b/i.test(e.note)));
+  const standsDown = (e: Ev) => {
+    const t = e.title, rest = t.replace(/^[^:]{1,24}:/, "");
+    if (isTask(e) || OFF.test(t) || /closed/i.test(t)) return false;
+    if (trip && e.recurring && !e.allDay && e.start < trip.end && e.end > trip.start) return true;
+    if (meOff && WORK.test(rest) && (e.own || /^[^:]{1,24}:/.test(t))) return true;
+    if (noSchool && (/^[^:]{1,24}:\s*(school|PE\b.*)$/i.test(t.trim()) || /term[- ]time only/i.test(e.note))) return true;
+    if (noNursery && /^[^:]{1,24}:\s*nursery$/i.test(t.trim())) return true;
+    if (anyOff && /work(ing)?[- ]days? only/i.test(e.note)) return true;
+    if (noSchool && /\bchacha/i.test(t) && !/\b(pooks|summer|nursery)\b/i.test(t)) return true;
+    if (anyOff && /^[^:]{1,24}:\s*with\s+(nani|baba|bibi|masi|chacha)\b/i.test(t.trim())) return true;
+    if (anyOff && /^[^:]{1,24}\barrives\s*:/i.test(t.trim())) return true;
+    if (/\b(drop-off|pick-up|run)\b/i.test(t) && !/\barrives\b/i.test(t)) { const sch = /\bschool\b/i.test(t), nur = /\bnursery\b/i.test(t); if ((sch || nur) && (!sch || noSchool) && (!nur || noNursery)) return true; }
+    return false;
+  };
+  for (const e of all) {
+    if (e.day !== date || /^(helper|menu):/i.test(e.title)) continue;
+    if (e.own ? /^routine:/i.test(e.title) : !involves(e.title, acc.label)) continue;
+    if (standsDown(e)) continue;
+    lines.push(`${e.time} ${e.title}`);
+  }
+  if (trip) lines.push(`all day Away: ${trip.title.replace(/^[^:]{1,24}:\s*/, "")} (home routines do not apply until ${uk(trip.end).date.slice(5)} ${uk(trip.end).time})`);
   lines.sort();
   let urgent = 0, open = 0;
   try {

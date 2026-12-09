@@ -40,6 +40,13 @@ Respond with JSON only: {"decisions":[...]}. For ignore write only {"n":<number>
   return { decisions: parsed.decisions as any[], usage: j.usage || {} };
 }
 
+// "Sent Wed 9 Dec, 20:26 to name@example.com": when the email arrived and in which mailbox.
+function sentLine(received: string, mailbox: string) {
+  const d = new Date(String(received || ""));
+  const when = isNaN(d.getTime()) ? "" : new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+  return `Sent ${when ? when + " " : ""}to ${mailbox}`;
+}
+
 Deno.serve(async (_req) => {
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const { data: rows } = await sb.from("settings").select("key,value");
@@ -125,7 +132,7 @@ Deno.serve(async (_req) => {
             const title = (m.known ? "" : "⚠️ ") + clean(d.title || m.subject || "Outlook email needs action", 200);
             const mk = [PRIORITIES.includes(d.priority) ? `!${d.priority}` : "!medium", TAGS.includes(d.tag) ? `#${d.tag}` : "", Number(d.minutes) > 0 ? `~${Math.round(Number(d.minutes))}m` : ""].filter(Boolean).join(" ");
             const link = /^https:\/\/outlook\.live\.com\//.test(m.link) ? m.link : "";
-            const notes = [mk, m.known ? "" : "⚠️ Sender not recognised. Check it is real before acting, and never pay from a link in the email.", `From Outlook (${box.email}): ${m.from} <${m.address}>`, m.subject, link].filter(Boolean).join("\n");
+            const notes = [mk, m.known ? "" : "⚠️ Sender not recognised. Check it is real before acting, and never pay from a link in the email.", `From Outlook (${box.email}): ${m.from} <${m.address}>`, m.subject, sentLine(m.received, box.email), link].filter(Boolean).join("\n");
             const r = await fetch(`https://tasks.googleapis.com/tasks/v1/lists/${listId}/tasks`, { method: "POST", headers: h!, body: JSON.stringify({ title, notes }) });
             const j = await r.json();
             if (!r.ok) { ok = false; break; }

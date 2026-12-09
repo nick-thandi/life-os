@@ -266,7 +266,7 @@
   const noteKind = (e) => NOTES.find((n) => n[1].test(e.title.trim()));
   // Entries that do not apply today are left out: a parent's work entries on a day they are off work, the school
   // day when school is closed, the nursery day when nursery is closed. The calendar itself is not changed.
-  const WORK = /\b(work|working|london|desk|commute)\b/i, OFF = /\b(off work|annual leave)\b/i;
+  const WORK = /\b(work|working|london|desk|commute|rugby|train)\b/i, OFF = /\b(off work|annual leave)\b/i;
   function standsDown(all) {
     const days = all.filter((e) => e.allDay);
     const off = new Set(); let noSchool = false, noNursery = false;

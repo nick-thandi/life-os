@@ -246,7 +246,7 @@
     try { const r = await pending; $.status.textContent = "Done"; finished = ((r && r.did) || []).filter((d) => /^(Calendar|Ticket|Moved)/.test(d)); }
     catch (e) {
       $.input.value = text;
-      if (String(e.message).includes("not signed in")) gate(true, "Sign in with your own Google account to use Life OS."); else $.status.textContent = "Could not send: " + e.message;
+      if (String(e.message).includes("not signed in")) gate(true, "Sign in with your own Google account to use Life OS."); else { $.status.textContent = "Could not send: " + e.message; say("That did not go through (" + String(e.message).slice(0, 80) + "). Nothing was changed. Your message is back in the box: try Send again, or make it shorter."); render(); }
     }
     busy = false; if ($.send) $.send.disabled = false;
     renderChat();
