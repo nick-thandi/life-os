@@ -172,10 +172,6 @@
       if (btn) btn.disabled = false;
     }
   }
-  async function putBack(t, btn) {
-    try { btn.disabled = true; await window.LifeOSActivity.undo(moves[t.id]); $.status.textContent = "Put back"; await load(); }
-    catch (e) { $.status.textContent = "Could not put it back: " + e.message; btn.disabled = false; }
-  }
   function taskButton(label, cls, fn) {
     const b = document.createElement("button");
     b.type = "button"; b.className = cls; b.textContent = label;
@@ -200,8 +196,8 @@
       row.parentNode.insertBefore(box, row.nextSibling);
     });
   }
-  // What "Put it back" does, said on the card so nobody has to guess.
-  const backNote = (t) => "Put it back returns it to " + (t.moved_from ? fmtWhen(t.moved_from) : "its old time") + " and forgets this move. If that time has passed it will show as not ticked.";
+  // "Pick a time" opens Chat with the request started, for when the next free time is not the one you want.
+  const pickButton = (t) => taskButton("Pick a time", "", () => { location.href = "assistant.html?say=" + encodeURIComponent("Move " + nameOf(t.owner) + ": " + t.title + " to "); });
   function taskCards(now) {
     if (!sameDay(viewDate, now) || !tasks.length) return null;
     // On a parent's phone only that parent's own tasks ask for an action. The TV (family account) shows them all.
@@ -225,10 +221,9 @@
         btns.appendChild(taskButton("Done", "primary", (b) => act("done", t, b)));
         btns.appendChild(taskButton(t.start ? "Move it" : "Find a time", "", (b) => act("move", t, b)));
         btns.appendChild(dropButton(t));
-        if (moves[t.id]) btns.appendChild(taskButton("Put it back", "", (b) => putBack(t, b)));
+        btns.appendChild(pickButton(t));
         btns.appendChild(taskButton("Talk it through", "", () => { location.href = "assistant.html?ask=" + encodeURIComponent(who(t) + t.title + (t.due ? ", due " + fmtWhen(t.due) : "") + ". " + (WHY[t.reason] || "")); }));
         c.appendChild(btns);
-        if (moves[t.id]) { const n = document.createElement("span"); n.className = "sup"; n.textContent = backNote(t); c.appendChild(n); }
       }
       wrap.appendChild(c);
     }
@@ -243,6 +238,7 @@
           const btns = document.createElement("div"); btns.className = "btns";
           btns.appendChild(taskButton("Done", "primary", (b) => act("done", t, b)));
           btns.appendChild(taskButton("Move it", "", (b) => act("move", t, b)));
+          btns.appendChild(pickButton(t));
           btns.appendChild(dropButton(t));
           r.appendChild(btns);
         }
@@ -257,7 +253,7 @@
       for (const t of moved) {
         const r = document.createElement("div"); r.className = "line";
         r.innerHTML = "<span class='t'>" + esc(who(t) + t.title) + "</span><span class='sup'>" + esc(["Now " + fmtWhen(t.start), t.moved_from ? "was " + fmtWhen(t.moved_from) : "", taskMeta(t)].filter(Boolean).join(" · ")) + "</span>";
-        if (!tv && moves[t.id]) { const btns = document.createElement("div"); btns.className = "btns"; btns.appendChild(taskButton("Put it back", "", (b) => putBack(t, b))); r.appendChild(btns); const n = document.createElement("span"); n.className = "sup"; n.textContent = backNote(t); r.appendChild(n); }
+        if (!tv) { const btns = document.createElement("div"); btns.className = "btns"; btns.appendChild(pickButton(t)); r.appendChild(btns); }
         c.appendChild(r);
       }
       wrap.appendChild(c);
