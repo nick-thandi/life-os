@@ -1,6 +1,7 @@
 // Life OS · assistant
 // A conversation with Life OS for a signed-in family member: say it in plain words, it reads the calendar,
-// adds entries, files tickets and can move an entry. The rules are enforced here in code, not only in the
+// adds entries, files tickets, can move an entry and can change a repeating entry from a date onwards. It always
+// answers within about 100 seconds. The rules are enforced here in code, not only in the
 // instructions (agreed with Nick, 5 Dec 2026; both parents are treated the same):
 //   - A one-off change that only overlaps the person's own or shared entries (time together included) is
 //     theirs to make: they are told what it overlaps, confirm, and the other parent is notified.
@@ -73,6 +74,7 @@ const TOOLS = [
   { name: "get_calendar", description: "Read the family calendar and the person's own calendar between two dates (inclusive). Each line ends with the entry's id and calendar, which change_entry needs. Use it before adding or moving anything, and to answer questions about the schedule.", input_schema: { type: "object", properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD, at most 31 days after from" } }, required: ["from", "to"] } },
   { name: "add_events", description: "Add calendar entries. Only call after the person has confirmed, or when their request was already exact. If the entry overlaps something the result says NOT ADDED and what to ask the person; call again with confirmed or cover once they have answered. If it needs the other parent's yes it is sent to them instead, and the result says so.", input_schema: { type: "object", properties: { events: { type: "array", items: { type: "object", properties: { title: { type: "string" }, calendar: { type: "string", enum: ["family", "own"] }, all_day: { type: "boolean" }, start: { type: "string", description: "all_day: YYYY-MM-DD. Otherwise local UK time YYYY-MM-DDTHH:MM:SS with no offset." }, end: { type: "string", description: "Same form as start. For all_day, the last day of the event (inclusive)." }, rrule: { type: "string", description: "Optional, for repeating entries, e.g. RRULE:FREQ=WEEKLY;BYDAY=TU or RRULE:FREQ=YEARLY" }, description: { type: "string" }, confirmed: { type: "boolean", description: "True only after the person was told what this overlaps and said to add it anyway." }, cover: { type: "string", description: "Who looks after the children while this is on, when the tool asked: a name such as Dad, Mum, Nani, Baba and Bibi, or 'not needed' with the reason. Only what the person said." }, why: { type: "string", description: "One line: why this is the best option, if it is resolving a clash." }, cost: { type: "string", description: "One line: what it costs or displaces." } }, required: ["title", "calendar", "all_day", "start", "end"] } } }, required: ["events"] } },
   { name: "change_entry", description: "Move one existing timed entry to a new time on one day (for a repeating entry, only that day's occurrence moves). Only call after the person has chosen this option. If the new time overlaps something the result says NOT MOVED and what to ask; call again with confirmed once the person has said yes. The other parent's own entries, and the children's bath or bedtime, are not moved: they are sent to the other parent to approve.", input_schema: { type: "object", properties: { confirmed: { type: "boolean", description: "True only after the person was told what the new time overlaps and said to go ahead." }, event_id: { type: "string" }, calendar: { type: "string", enum: ["family", "own"] }, new_start: { type: "string", description: "Local UK time YYYY-MM-DDTHH:MM:SS" }, new_end: { type: "string", description: "Local UK time YYYY-MM-DDTHH:MM:SS" }, why: { type: "string", description: "One line: why this is the best option." }, cost: { type: "string", description: "One line: what it costs or displaces, in plain words." } }, required: ["event_id", "calendar", "new_start", "new_end", "why", "cost"] } },
+  { name: "change_repeating", description: "Change a repeating entry from a date onwards, or stop it from that date. Earlier dates keep the old pattern. Use it for things like 'PE moves to Tuesdays and Wednesdays from January' or 'karate is 18:00 from next week'. Give the id of any one occurrence (or the series id from get_calendar). Only call after the person has confirmed, or when their request was already exact. If it clashes with the routine or is the other parent's, it is sent for approval and the result says so.", input_schema: { type: "object", properties: { event_id: { type: "string" }, calendar: { type: "string", enum: ["family", "own"] }, from_date: { type: "string", description: "YYYY-MM-DD: the first day the change applies" }, new_days: { type: "array", items: { type: "string", enum: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] }, description: "The weekdays it repeats on from then (weekly entries only). Leave out to keep the days." }, new_start_time: { type: "string", description: "HH:MM, UK time. Leave out to keep the time." }, new_end_time: { type: "string", description: "HH:MM, UK time. Leave out to keep the length." }, new_title: { type: "string", description: "Leave out to keep the title." }, stop: { type: "boolean", description: "True to end the repeating entry from from_date with nothing in its place." }, why: { type: "string" }, cost: { type: "string" } }, required: ["event_id", "calendar", "from_date"] } },
   { name: "add_tickets", description: "File tickets in the person's own in-tray for things to do that have no date.", input_schema: { type: "object", properties: { tickets: { type: "array", items: { type: "object", properties: { title: { type: "string" }, priority: { type: "string", enum: ["urgent", "high", "medium", "low"] }, tag: { type: "string", enum: ["home", "money", "health", "family", "career", "growth", "fun"] }, minutes: { type: "number" } }, required: ["title"] } } }, required: ["tickets"] } },
 ];
 
@@ -121,7 +123,7 @@ Deno.serve(async (req) => {
     const mine = parents(title), warn: string[] = [], cover: string[] = [], ask: string[] = [];
     for (const ev of j.items || []) {
       const t = String(ev.summary || "");
-      if (ev.id === skip || !ev.start?.dateTime || ev.status === "cancelled") continue;
+      if (ev.id === skip || (skip && ev.recurringEventId === skip) || !ev.start?.dateTime || ev.status === "cancelled") continue;
       const theirs = parents(t).filter((x) => mine.includes(x));
       if (!theirs.length) continue;
       const a = new Date(ev.start.dateTime), b = new Date(ev.end.dateTime), when = say(a);
@@ -150,9 +152,52 @@ Deno.serve(async (req) => {
     return `NOT DONE. Sent to ${waiting.map((l) => SHORT[l]).join(" and ")} to approve in their In-tray, under "Waiting for you". Reason: ${facts.join(" ") || cost}. Tell the person exactly this: nothing has changed yet. Proposal ${p.id}.`;
   }
   const tell = async (title: string, body: string) => { const a = (accounts || []).find((x: any) => x.label === other); if (a) await sb.from("push_queue").insert({ account_id: a.id, title, body: body.slice(0, 200), url: APP }); };
+  // Changes a repeating entry from a date onwards: the old series ends the day before, and a new one starts with the new pattern.
+  const DAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+  const addDays = (date: string, n: number) => { const d = new Date(date + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  function seriesPlan(master: any, c: any) {
+    const rule = String((master.recurrence || []).find((r: string) => /^RRULE:/.test(r)) || "");
+    const allDay = !master.start?.dateTime;
+    const firstDay = allDay ? String(master.start.date) : uk(new Date(master.start.dateTime)).date;
+    const byday = (rule.match(/BYDAY=([A-Z,]+)/) || [])[1];
+    const days: string[] = Array.isArray(c.new_days) && c.new_days.length ? c.new_days : byday ? byday.split(",") : [DAYS[new Date(firstDay + "T00:00:00Z").getUTCDay()]];
+    let date = c.from_date;
+    if (/FREQ=WEEKLY/.test(rule)) for (let i = 0; i < 7 && !days.includes(DAYS[new Date(date + "T00:00:00Z").getUTCDay()]); i++) date = addDays(date, 1);
+    const oldStart = allDay ? "" : uk(new Date(master.start.dateTime)).time, oldEnd = allDay ? "" : uk(new Date(master.end.dateTime)).time;
+    const mins = allDay ? 0 : Math.round((new Date(master.end.dateTime).getTime() - new Date(master.start.dateTime).getTime()) / 60000);
+    const st = /^\d{2}:\d{2}$/.test(c.new_start_time || "") ? c.new_start_time : oldStart;
+    const startAt = allDay ? null : fromUk(`${date}T${st}`)!;
+    let endAt = allDay ? null : new Date(startAt!.getTime() + mins * 60000);
+    if (!allDay && /^\d{2}:\d{2}$/.test(c.new_end_time || "")) { const e = fromUk(`${date}T${c.new_end_time}`)!; if (e > startAt!) endAt = e; }
+    let newRule = rule.replace(/;?(UNTIL|COUNT)=[^;]*/g, "");
+    if (Array.isArray(c.new_days) && c.new_days.length) newRule = /BYDAY=/.test(newRule) ? newRule.replace(/BYDAY=[A-Z,]+/, "BYDAY=" + days.join(",")) : newRule + ";BYDAY=" + days.join(",");
+    return { rule, allDay, firstDay, days, date, startAt, endAt, newRule, title: String(c.new_title || master.summary || "").slice(0, 200), oldStart, oldEnd };
+  }
+  async function applySeries(c: any, acc: any, proposalId: string | null, approvals: any) {
+    const master = await g(acc, evUrl(c.calendar_id, "/" + c.master_id));
+    const pl = seriesPlan(master, c);
+    const whole = pl.firstDay >= c.from_date; // the series has not started yet: change it in place
+    const untilDay = addDays(c.from_date, -1).replace(/-/g, "");
+    const endRule = pl.rule.replace(/;?(UNTIL|COUNT)=[^;]*/g, "") + ";UNTIL=" + (pl.allDay ? untilDay : untilDay + "T235959Z");
+    const others = (master.recurrence || []).filter((r: string) => !/^RRULE:/.test(r));
+    let newId = "";
+    if (!c.stop) {
+      const payload: any = { summary: pl.title, description: [master.description || "", `Changed from ${c.from_date} by Life OS for ${who}`].filter(Boolean).join("\n"), transparency: master.transparency || "transparent", recurrence: [pl.newRule],
+        start: pl.allDay ? { date: pl.date } : { dateTime: pl.startAt!.toISOString(), timeZone: tz }, end: pl.allDay ? { date: addDays(pl.date, 1) } : { dateTime: pl.endAt!.toISOString(), timeZone: tz } };
+      if (master.reminders) payload.reminders = master.reminders;
+      newId = (await g(acc, evUrl(c.calendar_id), { method: "POST", body: JSON.stringify(payload) })).id;
+    }
+    // The new series exists before the old one is ended, so a failure never leaves a gap.
+    if (whole) await g(acc, evUrl(c.calendar_id, "/" + c.master_id), { method: "DELETE" }).catch(() => null);
+    else await g(acc, evUrl(c.calendar_id, "/" + c.master_id), { method: "PATCH", body: JSON.stringify({ recurrence: [endRule, ...others] }) });
+    const what = c.stop ? `Stopped from ${c.from_date}: ${master.summary}` : `Changed from ${c.from_date}: ${pl.title}${Array.isArray(c.new_days) && c.new_days.length ? ", now " + pl.days.join(" and ") : ""}${pl.allDay ? "" : ` at ${uk(pl.startAt!).time}`}`;
+    await sb.from("actions").insert({ account_id: acc.id, kind: "noted", summary: `${what} (by the assistant for ${who})`, details: { source: "assistant", proposal_id: proposalId, old_series: c.master_id, old_rule: pl.rule, new_series: newId || null, calendar_id: c.calendar_id, from_date: c.from_date, approvals: approvals || null } });
+    return what;
+  }
   async function carryOut(p: any): Promise<string> {
     const c = p.change || {};
     const acc = (accounts || []).find((a: any) => a.id === c.account_id) || fam;
+    if (p.kind === "series") return await applySeries(c, acc, p.id || null, p.approvals || null);
     if (p.kind === "move") {
       await g(acc, evUrl(c.calendar_id, "/" + c.event_id), { method: "PATCH", body: JSON.stringify({ start: { dateTime: c.new_start, timeZone: tz }, end: { dateTime: c.new_end, timeZone: tz } }) });
       await sb.from("actions").insert({ account_id: acc.id, kind: "noted", summary: `Moved: ${c.title} to ${c.new_start.replace("T", " ").slice(0, 16)} (was ${String(c.old_start || "").replace("T", " ").slice(0, 16)})`, details: { source: "assistant", proposal_id: p.id || null, event_id: c.event_id, calendar_id: c.calendar_id, old_start: c.old_start, old_end: c.old_end, approvals: p.approvals || null } });
@@ -199,13 +244,28 @@ Deno.serve(async (req) => {
       const from = new Date(input.from + "T00:00:00Z"), to = new Date(input.to + "T23:59:59Z");
       if (isNaN(from.getTime()) || isNaN(to.getTime()) || to.getTime() - from.getTime() > 32 * 86400000) return "Give from and to as YYYY-MM-DD, at most 31 days apart.";
       const p = new URLSearchParams({ timeMin: from.toISOString(), timeMax: to.toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: "250", timeZone: tz });
-      const out: string[] = [];
+      const out: string[] = [], rep: string[] = [];
+      const long = to.getTime() - from.getTime() > 8 * 86400000;
       for (const label of ["family", "own"]) {
         if (label === "own" && me.id === fam.id) continue;
         const c = calOf(label);
-        try { const j = await g(c.acc, evUrl(c.id, "?" + p)); for (const e of j.items || []) out.push(`${(e.start?.dateTime || e.start?.date || "").slice(0, 16)} to ${(e.end?.dateTime || e.end?.date || "").slice(0, 16)} [${label}] ${e.summary || ""}${isProt(String(e.summary || "")) ? " (PROTECTED)" : ""} {id ${e.id}}`); } catch (e) { out.push(`(${label} calendar could not be read: ${(e as Error).message})`); }
+        try {
+          const j = await g(c.acc, evUrl(c.id, "?" + p));
+          // Over more than a week, each repeating entry is listed once with its days, so the list stays short and quick to read.
+          const series: Record<string, { days: Set<string>; line: string }> = {};
+          for (const e of j.items || []) {
+            const title = `${e.summary || ""}${isProt(String(e.summary || "")) ? " (PROTECTED)" : ""}`;
+            if (long && e.recurringEventId) {
+              const day = new Date((e.start?.dateTime || e.start?.date + "T12:00:00Z")).toLocaleDateString("en-GB", { timeZone: tz, weekday: "short" });
+              const when = e.start?.dateTime ? `${uk(new Date(e.start.dateTime)).time}-${uk(new Date(e.end.dateTime)).time}` : "all day";
+              const k = e.recurringEventId + when;
+              (series[k] = series[k] || { days: new Set(), line: `${when} [${label}] ${title} {series ${e.recurringEventId}}` }).days.add(day);
+            } else out.push(`${(e.start?.dateTime || e.start?.date || "").slice(0, 16)} to ${(e.end?.dateTime || e.end?.date || "").slice(0, 16)} [${label}] ${title} {id ${e.id}}`);
+          }
+          for (const v of Object.values(series)) rep.push(`repeats ${[...v.days].join(", ")} ${v.line}`);
+        } catch (e) { out.push(`(${label} calendar could not be read: ${(e as Error).message})`); }
       }
-      return out.sort().join("\n") || "Nothing in that range.";
+      return [rep.length ? "Repeating entries in this range (each listed once):\n" + rep.sort().join("\n") : "", out.length ? (rep.length ? "One-off entries:\n" : "") + out.sort().join("\n") : ""].filter(Boolean).join("\n\n") || "Nothing in that range.";
     }
     if (name === "add_events") {
       const res: string[] = [];
@@ -258,6 +318,28 @@ Deno.serve(async (req) => {
       if (task) await sb.from("cal_tasks").update({ slot_start: s.toISOString(), slot_end: e.toISOString() }).eq("id", task.id);
       return `moved: ${title} to ${say(s)}`;
     }
+    if (name === "change_repeating") {
+      const c = calOf(input.calendar);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input.from_date || ""))) return "Give from_date as YYYY-MM-DD.";
+      let master = await g(c.acc, evUrl(c.id, "/" + encodeURIComponent(String(input.event_id))));
+      if (master.recurringEventId) master = await g(c.acc, evUrl(c.id, "/" + encodeURIComponent(master.recurringEventId)));
+      if (!(master.recurrence || []).some((r: string) => /^RRULE:/.test(r))) return "That entry does not repeat. Use change_entry to move a single entry.";
+      if (Array.isArray(input.new_days) && input.new_days.length && !/FREQ=WEEKLY/.test(master.recurrence.join(";"))) return "Only a weekly entry can have its days changed.";
+      const change = { account_id: c.acc.id, calendar_id: c.id, master_id: master.id, from_date: String(input.from_date), new_days: Array.isArray(input.new_days) ? input.new_days.filter((d: string) => DAYS.includes(d)) : [], new_start_time: input.new_start_time || "", new_end_time: input.new_end_time || "", new_title: input.new_title || "", stop: !!input.stop };
+      const pl = seriesPlan(master, change), title = String(master.summary || "");
+      const hit = change.stop || pl.allDay ? { warn: [], cover: [], ask: [] } : await overlaps(pl.title, pl.startAt!, pl.endAt!, master.id);
+      const whose = parents(title), facts: string[] = [];
+      if (KIDS.test(title) && isProt(title)) facts.push(`Changes the children's routine from ${change.from_date}: ${title}.`);
+      else if (other && whose.length === 1 && whose[0] === other) facts.push(`Changes ${SHORT[other]}'s own repeating entry from ${change.from_date}: ${title}.`);
+      facts.push(...hit.ask, ...hit.cover.map((x) => `Lands on a time with the children: ${x}.`), ...hit.warn);
+      const summary = change.stop ? `Stop ${title} from ${change.from_date}` : `Change ${title} from ${change.from_date}${change.new_days.length ? " to " + pl.days.join(" and ") : ""}${pl.allDay || (!change.new_start_time && !change.new_end_time) ? "" : ` at ${uk(pl.startAt!).time}`}${change.new_title ? `, renamed "${pl.title}"` : ""}`;
+      // A change to the weekly routine that clashes with something, or is the other parent's, needs both parents.
+      if (other && facts.length) return await propose("series", summary, input.why, input.cost || "It changes the weekly routine from then on.", facts, ["dad", "mum"], change);
+      const what = await applySeries(change, c.acc, null, null);
+      did.push(what.replace(/^(Changed|Stopped)/, "Changed"));
+      if (other) await tell(`${SHORT[me.label]} changed the routine`, what);
+      return `done: ${what}. Entries before ${change.from_date} keep the old pattern. If another entry mentions the old days in its title (for example kit laid out for those days), offer to change that too.`;
+    }
     if (name === "add_tickets") {
       const lists = await g(me, "https://tasks.googleapis.com/tasks/v1/users/@me/lists?maxResults=100");
       let list = (lists.items || []).find((l: any) => norm(l.title) === "ticket");
@@ -279,7 +361,8 @@ Deno.serve(async (req) => {
   const now = new Date().toLocaleString("en-GB", { timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const system = `You are the Life OS assistant for one family in Leicester, UK. You are talking to ${who}. Now: ${now} (${tz}).
 Family: Dad (Nick), Mum (Sam), Kini (Mia, 7, St Luke's school) and Pooks (Summer, 3, nursery). Helpers: Nani, Baba and Bibi, Masi, Chacha.
-What you can do: read the family calendar and this person's own calendar, add calendar entries (one-off or repeating), move one existing entry to a new time, and file tickets in this person's in-tray. You cannot delete entries, read email, or see the other parent's in-tray: say so plainly if asked.
+What you can do: read the family calendar and this person's own calendar, add calendar entries (one-off or repeating), move one existing entry to a new time, change a repeating entry from a date onwards (its days, its time or its title) or stop it from a date, and file tickets in this person's in-tray. You cannot delete a one-off entry, read email, or see the other parent's in-tray: say so plainly if asked.
+Be quick: the person is waiting on a phone. Read the calendar at most twice per message, and only the days you need (a week is usually enough; to find a repeating entry, read the week in which the change starts). Over more than eight days, repeating entries are listed once each with their series id.
 The calendar is what the family follows each day. Anything with a date goes on the calendar with a person and a time; only undated work becomes a ticket. Getting things ready for a school or nursery day goes on the evening before and is Mum's, because Dad does the school runs.
 Calendar titles: start with whose it is and a colon: "Dad: ...", "Mum: ...", "Kini: ...", "Pooks: ...", or "Family: ..." for everyone; "Mum and Dad: ..." for both. Add "with Dad" and so on when someone else is involved. Use the family calendar for anything the household should see (almost everything); "own" only for private personal items.
 The family's rules, which the tools also enforce whatever you say. Both parents are treated the same.
@@ -296,8 +379,17 @@ If a date or time is missing or ambiguous, ask one short question. Before adding
   let usageIn = 0, usageOut = 0, reply = "";
   // Backdated so a chat never trips the brain's "ran in the last 2 minutes" guard; the row only counts tokens.
   const started = new Date(Date.now() - 180000).toISOString();
+  // The phone stops waiting after about two and a half minutes, so the conversation must answer well inside that:
+  // after 70 seconds no more tools are used and it says where it has got to; each model call is cut off at 100 seconds in all.
+  const begun = Date.now(), SOFT = 70000, HARD = 100000;
+  const late = () => json(req, { reply: `That is taking longer than I can wait for, so I have stopped. ${did.length ? "Done so far: " + did.join("; ") + "." : "Nothing has been changed."} Try again with a smaller request, for example one change at a time.`, did });
   for (let round = 0; round < 6; round++) {
-    const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY")!, "anthropic-version": "2023-06-01", "Content-Type": "application/json" }, body: JSON.stringify({ model, max_tokens: 3000, system, tools: TOOLS, messages }) });
+    const left = HARD - (Date.now() - begun);
+    if (left < 4000) { await sb.from("runs").insert({ started_at: started, finished_at: new Date().toISOString(), captures_seen: 0, actions_taken: did.length, model_calls: 1, input_tokens: usageIn, output_tokens: usageOut, error: "assistant: time limit" }); return late(); }
+    const wrapUp = Date.now() - begun > SOFT || round === 5;
+    let res: Response;
+    try { res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(left), headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY")!, "anthropic-version": "2023-06-01", "Content-Type": "application/json" }, body: JSON.stringify({ model, max_tokens: wrapUp ? 700 : 3000, system: wrapUp ? system + "\nTime is nearly up: do not use any tools now. In two or three lines say what has been done, what has not, and the one thing you need from the person next." : system, tools: TOOLS, ...(wrapUp ? { tool_choice: { type: "none" } } : {}), messages }) }); }
+    catch (_) { await sb.from("runs").insert({ started_at: started, finished_at: new Date().toISOString(), captures_seen: 0, actions_taken: did.length, model_calls: 1, input_tokens: usageIn, output_tokens: usageOut, error: "assistant: time limit" }); return late(); }
     const j = await res.json();
     if (!res.ok && round === 0 && model !== fallback) { model = fallback; round--; continue; } // the preferred model is not available on this key: use the brain's
     if (!res.ok) return json(req, { error: "The assistant could not answer: " + (j.error?.message || res.status) }, 502);
