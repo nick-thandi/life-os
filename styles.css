@@ -365,3 +365,4 @@ body.tv .highlights { padding-top: var(--space-2); }
 .drop-why .sup { flex-basis: 100%; }
 .drop-why button { min-height: var(--tap); border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: var(--radius-pill); padding: 0 var(--space-3); }
 body:has(.tell) main { padding-bottom: calc(var(--tap) + var(--space-5)); }
+.guide-link { display: flex; align-items: center; min-height: var(--tap); padding: 0 var(--space-4); margin: 0 0 var(--space-3); border-radius: var(--radius); background: var(--surface-2); color: var(--ink); font-weight: 600; text-decoration: none; }

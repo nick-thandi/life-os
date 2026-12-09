@@ -151,4 +151,6 @@
     setInterval(load, 2 * 60000);
     window.addEventListener("lifeos:resume", load);
   })();
+  // The guide lives in Google Drive; its address is kept in config.js so it can change without anyone hunting for it.
+  (function () { const a = document.getElementById("guide-link"), u = (window.LIFE_OS_CONFIG || {}).guideUrl; if (a && u) { a.href = u; a.hidden = false; } })();
 })();
