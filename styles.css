@@ -353,3 +353,15 @@ body.tv .highlights { padding-top: var(--space-2); }
 .add { grid-template-columns: var(--tap) var(--tap) 1fr; }
 .add.no-mic { grid-template-columns: var(--tap) 1fr; }
 .add button:disabled { opacity: 0.5; }
+
+/* Four tabs: Today, In-tray, Chat, More. */
+.bottom-nav { grid-template-columns: 1fr 1fr 1fr 1fr; gap: var(--space-1); }
+@media (min-width: 768px) { .bottom-nav { grid-template-columns: auto auto auto auto; } }
+/* In-tray: the way in to Chat. */
+.tell { position: fixed; left: var(--space-4); right: var(--space-4); bottom: calc(var(--tap) + var(--space-5) + env(safe-area-inset-bottom)); z-index: 9; display: flex; align-items: center; justify-content: center; min-height: var(--tap); border-radius: var(--radius-pill); background: var(--ink); color: var(--bg); font-weight: 650; text-decoration: none; }
+@media (min-width: 768px) { .tell { position: static; margin: 0 0 var(--space-3); max-width: 22rem; } }
+.chat-note { justify-self: stretch; color: var(--ink-2); font-size: var(--fs-caption); line-height: 1.4; padding: var(--space-2) var(--space-3); border: 1px dashed var(--line); border-radius: var(--radius); }
+.drop-why { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-top: var(--space-2); }
+.drop-why .sup { flex-basis: 100%; }
+.drop-why button { min-height: var(--tap); border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: var(--radius-pill); padding: 0 var(--space-3); }
+body:has(.tell) main { padding-bottom: calc(var(--tap) + var(--space-5)); }

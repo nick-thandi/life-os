@@ -1,87 +1,102 @@
-// Ask: a conversation with Life OS. It reads the calendar, adds entries and files tickets, and asks before adding.
+// Chat: the conversation with Life OS, on its own tab. Type it, say it, or add the dates from a photo.
+// It reads the calendar, adds and moves entries, changes repeating ones, files tickets, and asks before it acts.
 (function () {
-  const data = window.LifeOSData, cfg = window.LIFE_OS_CONFIG;
+  const data = window.LifeOSData, ask = window.LifeOSAsk;
   const el = (id) => document.getElementById(id);
-  const $ = { status: el("status"), gate: el("gate"), gateMsg: el("gate-message"), signin: el("signin"), main: el("main"), chat: el("chat"), form: el("ask-form"), input: el("ask-input"), send: el("send"), mic: el("mic"), reset: el("reset") };
-  const KEY = "lifeos.ask.thread";
-  let thread = [];
-  try { thread = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { thread = []; }
-  let busy = false;
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(thread.slice(-40))); } catch (e) { /* ignore */ } };
-  const STARTERS = ["What's on this week?", "Add my school term dates", "Dinner with friends, Saturday 12 Dec at 7pm", "Remind me to book the dentist"];
+  const $ = { status: el("status"), gate: el("gate"), gateMsg: el("gate-message"), signin: el("signin"), main: el("main"), chat: el("chat"), form: el("ask-form"), input: el("ask-input"), send: el("send"), mic: el("mic"), reset: el("reset"), photo: el("photo"), photoFile: el("photo-file") };
+  const IDLE = "Type it, say it, or add a photo";
+  const STARTERS = ["What's on this week?", "Dinner with friends, Saturday at 7pm", "Karate moves to 6pm on Wednesdays from next week", "Remind me to book the dentist"];
+  let busy = false, note = "";   // note = one line under the conversation: an error, or what to do next
 
   function bubble(m) {
     const d = document.createElement("div");
     d.className = "msg " + (m.role === "user" ? "me" : "os");
     d.textContent = m.content;
-    if (m.did && m.did.length) { const s = document.createElement("span"); s.className = "did"; s.textContent = "Added: " + m.did.join(" · ") + ". Undo in Activity."; d.appendChild(s); }
+    if (m.did && m.did.length) { const s = document.createElement("span"); s.className = "did"; s.textContent = m.did.join(" · ") + ". Undo under More."; d.appendChild(s); }
     return d;
   }
   function render() {
+    const thread = ask.thread();
     $.chat.innerHTML = "";
     $.reset.hidden = !thread.length;
     if (!thread.length) {
       const intro = document.createElement("div");
       intro.className = "state";
-      intro.innerHTML = "<h3>Say it how you'd say it</h3><p>Give the day and time and it goes on the calendar. No day or time and it becomes a ticket. You can paste a whole list. It checks with you before adding anything.</p>";
+      intro.innerHTML = "<h3>Say it how you'd say it</h3><p>Who, what, when, how long. With a day it goes on the calendar; without one it becomes a ticket in your In-tray. You can paste a whole list, or tap the camera to add the dates from a letter. It tells you about clashes and asks before it changes anything.</p>";
       const row = document.createElement("div"); row.className = "starters";
       STARTERS.forEach((t) => { const b = document.createElement("button"); b.type = "button"; b.textContent = t; b.onclick = () => { $.input.value = t; $.input.focus(); }; row.appendChild(b); });
       intro.appendChild(row);
       $.chat.appendChild(intro);
     }
     thread.forEach((m) => $.chat.appendChild(bubble(m)));
-    if (busy) { const d = document.createElement("div"); d.className = "msg os thinking"; d.textContent = "Working on it…"; $.chat.appendChild(d); }
+    if (busy) { const d = document.createElement("div"); d.className = "msg os thinking"; d.textContent = "Working on it… (up to a minute and a half)"; $.chat.appendChild(d); }
+    if (note) { const d = document.createElement("div"); d.className = "chat-note"; d.setAttribute("role", "status"); d.textContent = note; $.chat.appendChild(d); }
     window.scrollTo(0, document.body.scrollHeight);
   }
-  async function call(retried) {
-    const token = data.accessToken();
-    if (!token) throw new Error("not signed in");
-    const res = await fetch(cfg.brainUrl + "/assistant", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ messages: thread.map((m) => ({ role: m.role, content: m.content })) }) });
-    const j = await res.json().catch(() => ({}));
-    if (res.status === 401) { data.dropToken(); if (!retried && await data.signInSilently()) return call(true); throw new Error("not signed in"); }
-    if (!res.ok) throw new Error(j.error || ("Life OS said " + res.status));
-    return j;
-  }
-  async function send() {
-    const text = $.input.value.trim();
+  async function send(text) {
+    text = (text === undefined ? $.input.value : text).trim();
     if (!text || busy) return;
-    $.input.value = "";
-    thread.push({ role: "user", content: text });
-    busy = true; $.send.disabled = true; render();
-    try { const r = await call(); thread.push({ role: "assistant", content: r.reply, did: r.did || [] }); $.status.textContent = "Tell Life OS in your own words"; }
+    $.input.value = ""; $.input.rows = 2; note = "";
+    busy = true; $.send.disabled = true;
+    const pending = ask.send(text);   // shows the message at once
+    render();
+    try { await pending; $.status.textContent = IDLE; }
     catch (e) {
-      thread.pop(); $.input.value = text;
-      if (String(e.message).includes("not signed in")) gate(true); else $.status.textContent = "Could not send: " + e.message;
+      $.input.value = text;
+      if (String(e.message).includes("not signed in") && !data.hasSession()) gate(true);
+      else note = "That did not go through (" + String(e.message).slice(0, 80) + "). Nothing was changed. Your message is back in the box: press Send to try again.";
     }
-    busy = false; $.send.disabled = false; save(); render();
+    busy = false; $.send.disabled = false; render();
   }
   function gate(on) { $.gate.hidden = !on; $.main.hidden = on; $.form.hidden = on; }
 
   $.form.onsubmit = (e) => { e.preventDefault(); send(); };
   $.input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(min-width: 768px)").matches) { e.preventDefault(); send(); } };
-  $.reset.onclick = () => { thread = []; save(); render(); };
+  $.reset.onclick = () => { ask.reset(); note = ""; render(); };
   $.signin.onclick = async () => { try { await data.signIn(); gate(false); render(); } catch (e) { $.gateMsg.textContent = "Sign-in did not complete: " + e.message; } };
 
+  // A photo of a letter or timetable becomes lines in the box, to check and send like anything typed.
+  $.photo.onclick = () => $.photoFile.click();
+  $.photoFile.onchange = async () => {
+    const f = $.photoFile.files && $.photoFile.files[0];
+    $.photoFile.value = "";
+    if (!f) return;
+    $.photo.disabled = true; note = "Reading the photo…"; render();
+    try {
+      const r = await ask.readPhoto(f);
+      if (!r.count) note = "No dates found in that photo. Try a closer photo, or type it.";
+      else { $.input.value = ($.input.value.trim() ? $.input.value.trim() + "\n" : "") + r.text; $.input.rows = Math.min(10, r.count + 2); $.input.focus(); note = "Found " + r.count + (r.count === 1 ? " date" : " dates") + ". Check the list, change anything, then Send."; }
+    } catch (e) { note = String(e.message || e); }
+    $.photo.disabled = false; render();
+  };
+
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) $.mic.hidden = true;
+  if (!SR) { $.mic.hidden = true; $.form.classList.add("no-mic"); }
   else {
     let rec = null;
     $.mic.onclick = () => {
       if (rec) { rec.stop(); return; }
       rec = new SR(); rec.lang = "en-GB"; rec.interimResults = true;
-      $.mic.classList.add("listening");
+      $.mic.classList.add("listening"); $.status.textContent = "Listening…";
       let finalText = "";
       rec.onresult = (ev) => { let interim = ""; for (let i = ev.resultIndex; i < ev.results.length; i++) { if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript; else interim += ev.results[i][0].transcript; } $.input.value = (finalText + " " + interim).trim(); };
       rec.onerror = (ev) => { $.status.textContent = "Voice: " + ev.error; };
-      rec.onend = () => { $.mic.classList.remove("listening"); rec = null; if ($.input.value.trim()) $.input.focus(); };
+      rec.onend = () => { $.mic.classList.remove("listening"); rec = null; $.status.textContent = $.input.value.trim() ? "Heard it. Check, then press Send." : IDLE; if ($.input.value.trim()) $.input.focus(); };
       rec.start();
     };
   }
 
   (async function start() {
-    if (data.mode() !== "google") { gate(true); $.gateMsg.textContent = "The assistant needs the Google sign-in."; $.signin.hidden = true; return; }
+    $.status.textContent = IDLE;
+    if (data.mode() !== "google") { gate(true); $.gateMsg.textContent = "Chat needs the Google sign-in."; $.signin.hidden = true; return; }
     const ok = await data.signInSilently();
-    gate(!ok);
+    if (!ok && !data.hasSession()) gate(true);
     render();
+    // Arriving from "Talk it through" or "Tell Life OS" elsewhere: the subject is in the address.
+    const q = new URLSearchParams(location.search), about = q.get("ask"), say = q.get("say");
+    if (about || say) history.replaceState(null, "", location.pathname);
+    if (about && ok) send("Help me sort this out: " + about.slice(0, 300) + ". Give me the best options, with why and what each one costs.");
+    else if (say) { $.input.value = say.slice(0, 500); $.input.focus(); }
+    window.addEventListener("lifeos:resume", () => { if (!busy) render(); });
   })();
 })();

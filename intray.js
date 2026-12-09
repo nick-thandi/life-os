@@ -119,7 +119,7 @@
           (isOpen && fb ? '<div class="tk-actions"><span class="sup">Priority</span><div class="pri-row">' +
             tasks.PRIORITIES.map((p) => '<button type="button" data-pri="' + p + '"' + (t.priority === p ? ' class="active" aria-pressed="true"' : ' aria-pressed="false"') + ">" + PRI_LABEL[p] + "</button>").join("") +
             '</div><div class="act-row">' + (other ? '<button type="button" class="send">Send to ' + esc(other.name) + "</button>" : "") + '<button type="button" class="nouse">Drop</button></div>' +
-            (dropping === t.id ? '<div class="drop-box"><span class="sup">Why drop it? Life OS learns from your reason.</span><div class="chip-row">' +
+            (dropping === t.id ? '<div class="drop-box"><span class="sup">Tap a reason to drop it. Life OS learns from your reason. (Junk: three from one sender mutes that sender for you.)</span><div class="chip-row">' +
               DROP_REASONS.map((r, i) => '<button type="button" class="chip" data-reason="' + i + '" aria-pressed="false">' + r.label + "</button>").join("") +
               '</div><input type="text" class="drop-why" maxlength="200" placeholder="Or say why in a few words" aria-label="Why drop it"><span class="sup drop-hint"></span>' +
               '<div class="act-row"><button type="button" class="drop-go">Drop it</button><button type="button" class="drop-cancel">Keep it</button></div></div>' : "") +
@@ -161,7 +161,8 @@
             box.querySelectorAll(".chip").forEach((x) => { x.setAttribute("aria-pressed", "false"); x.classList.remove("active"); });
             if (on) { c.setAttribute("aria-pressed", "true"); c.classList.add("active"); }
             why.value = on ? r.label : ""; junk = on && !!r.junk;
-            hint.textContent = junk ? "Three junk drops from one sender mutes that sender for you." : "";
+            // One tap on a reason drops it. (Typing your own reason uses the "Drop it" button.)
+            if (on) box.querySelector(".drop-go").click();
           }; });
           why.oninput = () => { if (!DROP_REASONS.some((r) => r.label === why.value)) { box.querySelectorAll(".chip").forEach((x) => { x.setAttribute("aria-pressed", "false"); x.classList.remove("active"); }); junk = false; hint.textContent = ""; } };
           box.querySelector(".drop-cancel").onclick = () => { dropping = null; render(); };
@@ -262,7 +263,8 @@
       render();
     }, 6000);
   }
-  const talk = (about) => sendToLifeOS("Help me sort this out: " + about + ". Give me the best options, with why and what each one costs.");
+  // Talking something through happens on the Chat tab.
+  const talk = (about) => { location.href = "assistant.html?ask=" + encodeURIComponent(String(about).slice(0, 300)); };
 
   // ---- Waiting for you: changes that need a yes, and things Life OS could not place ----
   function waitRow(title, lines, buttons, link) {
@@ -428,7 +430,7 @@
     loadWaiting();
     // Arriving from "Talk it through" on Today: the subject is in the address.
     const about = new URLSearchParams(location.search).get("ask");
-    if (about && ok) { history.replaceState(null, "", location.pathname); talk(about.slice(0, 300)); }
+    if (about) { talk(about); return; }
     setInterval(() => { load(); loadWaiting(); }, 5 * 60000);
     window.addEventListener("lifeos:resume", () => { load(); loadWaiting(); });
   })();

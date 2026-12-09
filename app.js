@@ -182,10 +182,26 @@
     b.onclick = () => fn(b);
     return b;
   }
-  // "Drop" asks once more on the same button, so a slip of the thumb changes nothing.
+  // "Drop" opens a row of reasons; one tap on a reason drops it (the job comes off the calendar) and Life OS learns why.
+  const DROP_WHY = ["Already done", "Not needed", "Duplicate"];
   function dropButton(t) {
-    return taskButton("Drop", "", (b) => { if (b.dataset.sure) act("drop", t, b); else { b.dataset.sure = "1"; b.textContent = "Tap again to confirm"; } });
+    return taskButton("Drop", "", (b) => {
+      const row = b.parentNode;
+      if (!row || row.querySelector(".drop-why")) return;
+      const box = document.createElement("div");
+      box.className = "drop-why";
+      box.innerHTML = '<span class="sup">Why drop it? Tap one and it comes off the calendar.</span>';
+      for (const why of DROP_WHY) box.appendChild(taskButton(why, "", async (x) => {
+        x.disabled = true;
+        try { if (window.LifeOSFeedback) await window.LifeOSFeedback.post({ drop: { title: t.title, notes: "", reason: why, junk: false } }); } catch (e) { /* the reason is a bonus; the drop still happens */ }
+        act("drop", t, x);
+      }));
+      box.appendChild(taskButton("Keep it", "", () => box.remove()));
+      row.parentNode.insertBefore(box, row.nextSibling);
+    });
   }
+  // What "Put it back" does, said on the card so nobody has to guess.
+  const backNote = (t) => "Put it back returns it to " + (t.moved_from ? fmtWhen(t.moved_from) : "its old time") + " and forgets this move. If that time has passed it will show as not ticked.";
   function taskCards(now) {
     if (!sameDay(viewDate, now) || !tasks.length) return null;
     // On a parent's phone only that parent's own tasks ask for an action. The TV (family account) shows them all.
@@ -210,8 +226,9 @@
         btns.appendChild(taskButton(t.start ? "Move it" : "Find a time", "", (b) => act("move", t, b)));
         btns.appendChild(dropButton(t));
         if (moves[t.id]) btns.appendChild(taskButton("Put it back", "", (b) => putBack(t, b)));
-        btns.appendChild(taskButton("Talk it through", "", () => { location.href = "intray.html?ask=" + encodeURIComponent(who(t) + t.title + (t.due ? ", due " + fmtWhen(t.due) : "") + ". " + (WHY[t.reason] || "")); }));
+        btns.appendChild(taskButton("Talk it through", "", () => { location.href = "assistant.html?ask=" + encodeURIComponent(who(t) + t.title + (t.due ? ", due " + fmtWhen(t.due) : "") + ". " + (WHY[t.reason] || "")); }));
         c.appendChild(btns);
+        if (moves[t.id]) { const n = document.createElement("span"); n.className = "sup"; n.textContent = backNote(t); c.appendChild(n); }
       }
       wrap.appendChild(c);
     }
@@ -240,7 +257,7 @@
       for (const t of moved) {
         const r = document.createElement("div"); r.className = "line";
         r.innerHTML = "<span class='t'>" + esc(who(t) + t.title) + "</span><span class='sup'>" + esc(["Now " + fmtWhen(t.start), t.moved_from ? "was " + fmtWhen(t.moved_from) : "", taskMeta(t)].filter(Boolean).join(" · ")) + "</span>";
-        if (!tv && moves[t.id]) { const btns = document.createElement("div"); btns.className = "btns"; btns.appendChild(taskButton("Put it back", "", (b) => putBack(t, b))); r.appendChild(btns); }
+        if (!tv && moves[t.id]) { const btns = document.createElement("div"); btns.className = "btns"; btns.appendChild(taskButton("Put it back", "", (b) => putBack(t, b))); r.appendChild(btns); const n = document.createElement("span"); n.className = "sup"; n.textContent = backNote(t); r.appendChild(n); }
         c.appendChild(r);
       }
       wrap.appendChild(c);
