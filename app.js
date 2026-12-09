@@ -196,8 +196,8 @@
       row.parentNode.insertBefore(box, row.nextSibling);
     });
   }
-  // "Pick a time" opens Chat with the request started, for when the next free time is not the one you want.
-  const pickButton = (t) => taskButton("Pick a time", "", () => { location.href = "assistant.html?say=" + encodeURIComponent("Move " + nameOf(t.owner) + ": " + t.title + " to "); });
+  // One way to talk about a job: "Chat about it" opens Chat with a line already saying which job is meant.
+  const pickButton = (t) => taskButton("Chat about it", "", () => { location.href = "assistant.html?say=" + encodeURIComponent("About " + nameOf(t.owner) + ": " + t.title + (t.due ? " (due " + fmtWhen(t.due) + ")" : "") + ": "); });
   function taskCards(now) {
     if (!sameDay(viewDate, now) || !tasks.length) return null;
     // On a parent's phone only that parent's own tasks ask for an action. The TV (family account) shows them all.
@@ -222,7 +222,6 @@
         btns.appendChild(taskButton(t.start ? "Move it" : "Find a time", "", (b) => act("move", t, b)));
         btns.appendChild(dropButton(t));
         btns.appendChild(pickButton(t));
-        btns.appendChild(taskButton("Talk it through", "", () => { location.href = "assistant.html?ask=" + encodeURIComponent(who(t) + t.title + (t.due ? ", due " + fmtWhen(t.due) : "") + ". " + (WHY[t.reason] || "")); }));
         c.appendChild(btns);
       }
       wrap.appendChild(c);

@@ -264,7 +264,7 @@
     }, 6000);
   }
   // Talking something through happens on the Chat tab.
-  const talk = (about) => { location.href = "assistant.html?ask=" + encodeURIComponent(String(about).slice(0, 300)); };
+  const talk = (about) => { location.href = "assistant.html?say=" + encodeURIComponent("About " + String(about).slice(0, 300) + ": "); };
 
   // ---- Waiting for you: changes that need a yes, and things Life OS could not place ----
   function waitRow(title, lines, buttons, link) {
@@ -322,7 +322,7 @@
       // Short on purpose: the cost line is the trade-off. Only a cut to time together is spelled out as well.
       const together = (x.facts || []).filter((f) => /time together/i.test(f)).map((f) => "Time together: " + f.replace(/^(Cuts|Moves your time together)/, (m) => m === "Cuts" ? "cuts" : "moves").replace(" from your time together", "").replace(/ Your rule is.*$/, ""));
       const lines = [x.why ? "Why: " + x.why : "", x.cost ? "Cost: " + x.cost : ""].concat(together, ["Needs: " + (x.needs || []).map((l) => NAME[l] || l).join(" and ")]);
-      const btns = [["Approve", () => ask.decide(x.id, true), "approve"], ["Reject", () => ask.decide(x.id, false)], ["Talk it through", () => talk(x.summary + " (" + (x.facts || []).join(" ") + ")")]];
+      const btns = [["Approve", () => ask.decide(x.id, true), "approve"], ["Reject", () => ask.decide(x.id, false)], ["Chat about it", () => talk(x.summary + " (" + (x.facts || []).join(" ") + ")")]];
       ul.appendChild(waitRow(x.summary, lines, btns));
     });
     flagged.forEach((x) => {
@@ -349,7 +349,7 @@
       const btns = [];
       if (x.can_approve) btns.push(["Add to calendar", () => activity.approve(x.id), "approve"]);
       if (x.can_dismiss) btns.push([x.can_approve ? "No thanks" : "Dismiss", () => activity.dismiss(x.id)]);
-      btns.push(["Talk it through", () => talk(title + (body && body.start ? " (suggested for " + whenText(body.start, body.end) + ")" : ""))]);
+      btns.push(["Chat about it", () => talk(title + (body && body.start ? " (suggested for " + whenText(body.start, body.end) + ")" : ""))]);
       ul.appendChild(waitRow(title, lines, btns, link));
     });
     sec.appendChild(ul);
@@ -428,7 +428,7 @@
     await load();
     renderChat();
     loadWaiting();
-    // Arriving from "Talk it through" on Today: the subject is in the address.
+    // An old link that carried a subject: pass it on to Chat.
     const about = new URLSearchParams(location.search).get("ask");
     if (about) { talk(about); return; }
     setInterval(() => { load(); loadWaiting(); }, 5 * 60000);

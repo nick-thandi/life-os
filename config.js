@@ -42,7 +42,7 @@ window.LIFE_OS_CONFIG = {
   brainUrl: "https://dxvzirwrgivwlfbvzcdp.supabase.co/functions/v1",
 
   // The family guide (Google Slides, shared only with the two parents). Shown as a link under More, in Chat and in the In-tray help.
-  guideUrl: "https://docs.google.com/presentation/d/1IU5GsNJzvy-tEddgY8QGmF9XhDzgpU6G3knWA8DuWOE/edit",
+  guideUrl: "https://docs.google.com/presentation/d/17-CCBQ2suqpvhO5OOGqmxIDWOx_Nr0L4YgmNJdTDKkw/edit",
 
   // Refresh interval in minutes for the live view.
   refreshMinutes: 5,

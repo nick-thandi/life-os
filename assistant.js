@@ -92,11 +92,11 @@
     const ok = await data.signInSilently();
     if (!ok && !data.hasSession()) gate(true);
     render();
-    // Arriving from "Talk it through" or "Tell Life OS" elsewhere: the subject is in the address.
+    // Arriving from "Chat about it" elsewhere: the subject is in the address, put in the box for the person to finish.
     const q = new URLSearchParams(location.search), about = q.get("ask"), say = q.get("say");
     if (about || say) history.replaceState(null, "", location.pathname);
-    if (about && ok) send("Help me sort this out: " + about.slice(0, 300) + ". Give me the best options, with why and what each one costs.");
-    else if (say) { $.input.value = say.slice(0, 500); $.input.focus(); }
+    const line = say || (about ? "About " + about + ": " : "");
+    if (line) { $.input.value = line.slice(0, 500); $.input.focus(); $.input.setSelectionRange($.input.value.length, $.input.value.length); note = "Finish the line and press Send. For example: move it to Saturday morning, or what are my options?"; render(); }
     window.addEventListener("lifeos:resume", () => { if (!busy) render(); });
   })();
 })();
