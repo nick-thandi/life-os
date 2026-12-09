@@ -95,6 +95,26 @@ async function openTasks(token: string, listId: string) {
   return (j.items || []) as any[];
 }
 
+// Two titles about the same thing: at least two shared words that are not names, covering most of the shorter one.
+// (The same rule as in the daily function, which applies it to tasks.)
+const STOP = new Set(["the", "for", "and", "with", "from", "then", "your", "their", "her", "his", "about", "into", "out", "get", "put", "this", "that", "next", "day", "check"]);
+const PEOPLE = new Set(["kini", "pooks", "dad", "mum", "family"]);
+function words(t: string): string[] {
+  const w = t.toLowerCase().replace(/\bmia\b/g, "kini").replace(/\bsummer\b/g, "pooks").replace(/\b(nick)\b/g, "dad").replace(/\b(sam)\b/g, "mum").replace(/['\u2019]s\b/g, "").split(/[^a-z0-9]+/).filter((x) => x && !STOP.has(x) && (x.length >= 3 || /^\d+$/.test(x)));
+  return [...new Set(w)];
+}
+function similar(a: string, b: string) {
+  const x = words(a), y = new Set(words(b));
+  const shared = x.filter((w) => y.has(w));
+  return shared.filter((w) => !PEOPLE.has(w)).length >= 2 && shared.length / Math.min(x.length, y.size) >= 0.6;
+}
+// "Sent Wed 9 Dec, 20:26 to name@example.com": when the email was sent and which mailbox it arrived in.
+function sentLine(cap: Capture, account: Account) {
+  const d = new Date(String(cap.payload?.date || ""));
+  const when = isNaN(d.getTime()) ? "" : new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+  return `Sent ${when ? when + " " : ""}to ${account.email}`;
+}
+
 async function calendarContext(token: string, calendarId: string, days = 7) {
   const now = new Date();
   const end = new Date(now.getTime() + days * 86400000);
@@ -257,18 +277,19 @@ async function applyMail(sb: SupabaseClient, token: string, account: Account, ca
   const unknown = !isKnownSender(((fromRaw.match(/<([^>]+)>/) || [, fromRaw])[1] || "").toLowerCase().trim());
   // Only senders we recognise may put anything straight on the calendar; the rest stay tickets with a warning.
   const brief = d.summary ? d.summary + "\n" : "";
+  const sent = sentLine(cap, account);
   const alarm = d.flagged ? "⚠️ This email contains wording aimed at an automated assistant, or asks for information to be sent somewhere. Life OS did not act on it. Treat it with care.\n" : "";
   if ((d.action === "task" || d.action === "check") && (unknown || autonomy === "suggest" || d.flagged)) d = { ...d, action: "ticket", title: `${d.title || cap.payload?.subject}${d.due || d.check_date ? " (" + String(d.due || d.check_date).replace("T", " ") + ")" : ""}` };
   if (d.action === "task") {
     const title = d.title || cap.payload?.subject || "Email needs action";
-    const r = await placeTask({ title, owner: ownerOf(d.owner, account), minutes: d.minutes, due: d.due, start_hint: d.start_hint, source: "email", link: mailLink, note: `${brief}From email: ${cap.payload?.from} · ${cap.payload?.subject}` });
+    const r = await placeTask({ title, owner: ownerOf(d.owner, account), minutes: d.minutes, due: d.due, start_hint: d.start_hint, source: "email", link: mailLink, note: `${brief}From email: ${cap.payload?.from} · ${cap.payload?.subject}\n${sent}` });
     await sb.from("captures").update({ outcome: { ...d, placed: r.placed, said: r.said || null } }).eq("id", cap.id);
     return; // the daily function logs what it put on the calendar (with Undo), or that it found no time
   }
   if (d.action === "ticket") {
     const title = (unknown || d.flagged ? "⚠️ " : "") + (d.title || cap.payload?.subject || "Email needs action");
     const mk = markers({ capture_id: cap.id, action: "ticket", priority: d.priority as any, tag: d.tag as any, minutes: d.minutes });
-    const notes = `${mk}\n${unknown ? "⚠️ Sender not recognised. Check it is real before acting, and never pay from a link in the email.\n" : ""}${alarm}${brief}From email: ${cap.payload?.from}\n${cap.payload?.subject}\n${mailLink}`.trim();
+    const notes = `${mk}\n${unknown ? "⚠️ Sender not recognised. Check it is real before acting, and never pay from a link in the email.\n" : ""}${alarm}${brief}From email: ${cap.payload?.from}\n${cap.payload?.subject}\n${sent}\n${mailLink}`.trim();
     if (autonomy === "suggest") { await log("suggested", `Would file from email: ${title}`, { ...d, notes }); return; }
     const listId = await ticketsListId(token);
     const task = await gapi(token, `https://tasks.googleapis.com/tasks/v1/lists/${listId}/tasks`, { method: "POST", body: JSON.stringify({ title, notes }) });
@@ -278,7 +299,7 @@ async function applyMail(sb: SupabaseClient, token: string, account: Account, ca
   }
   if (d.action === "check" && d.check_date) {
     const title = d.title || `Check: ${cap.payload?.subject}`;
-    const body: any = { summary: title, description: `${brief}From email: ${cap.payload?.from}\n${cap.payload?.subject}\n${mailLink}\n(Created by Life OS)`, start: { date: d.check_date }, end: { date: d.check_date }, transparency: "transparent" };
+    const body: any = { summary: title, description: `${brief}From email: ${cap.payload?.from}\n${cap.payload?.subject}\n${sent}\n${mailLink}\n(Created by Life OS)`, start: { date: d.check_date }, end: { date: d.check_date }, transparency: "transparent" };
     // end date for all-day events is exclusive
     const endD = new Date(d.check_date + "T00:00:00Z"); endD.setUTCDate(endD.getUTCDate() + 1); body.end = { date: endD.toISOString().slice(0, 10) };
     if (/^\d{2}:\d{2}$/.test(d.check_time || "")) {
@@ -289,6 +310,20 @@ async function applyMail(sb: SupabaseClient, token: string, account: Account, ca
       body.end = { dateTime: `${d.check_date}T${pad(Math.floor(endMin / 60))}:${pad(endMin % 60)}:00`, timeZone: "Europe/London" };
     }
     if (autonomy !== "full") { await log("suggested", `Would add check on ${d.check_date}: ${title}`, { ...d, body, event: { calendar: "family", start: d.check_date, all_day: true } }); return; }
+    // Already on the calendar that day? Then nothing is added twice: the email's details go onto the entry that is there.
+    try {
+      const q = new URLSearchParams({ timeMin: `${d.check_date}T00:00:00Z`, timeMax: new Date(endD.getTime() + 3600000).toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: "250" });
+      const there = await gapi(token, `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(familyCalendar)}/events?${q}`);
+      const bare = (t: string) => t.replace(/^[^:]{1,24}:\s*/, "");
+      const twin = ((there.items || []) as any[]).find((e) => e.status !== "cancelled" && similar(bare(title), bare(String(e.summary || ""))));
+      if (twin) {
+        const have = String(twin.description || ""), extra = String(body.description).split("\n").filter((l) => l.trim() && l !== "(Created by Life OS)" && !have.includes(l.trim()));
+        if (extra.length && !twin.recurringEventId) await gapi(token, `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(familyCalendar)}/events/${twin.id}`, { method: "PATCH", body: JSON.stringify({ description: [have, ...extra].filter(Boolean).join("\n").slice(0, 4000) }) });
+        await sb.from("captures").update({ outcome: { ...d, duplicate_of: twin.id } }).eq("id", cap.id);
+        await log("noted", `Already on the calendar, not added twice: ${title} (matches "${String(twin.summary || "").slice(0, 80)}" on ${d.check_date})`, { ...d, event_id: twin.id, calendar_id: familyCalendar, link: mailLink });
+        return;
+      }
+    } catch (_) { /* the check is a safeguard: if it cannot run, carry on and add the entry */ }
     const ev = await gapi(token, `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(familyCalendar)}/events`, { method: "POST", body: JSON.stringify(body) });
     await log("event_created", `Check on ${d.check_date}: ${title}`, { ...d, event_id: ev.id, calendar_id: familyCalendar }, { kind: "event_remove", calendar_id: familyCalendar, event_id: ev.id });
   }
