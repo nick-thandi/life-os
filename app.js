@@ -21,6 +21,7 @@
   let viewDate = startOfDay(new Date());
   let events = [];      // family calendar
   let ownEvents = [];   // signed-in person's own calendar
+  let tripEvents = [];  // the following days of an overnight trip (for what to pack)
   let tasks = [];       // calendar tasks (things with a tick), from the daily function
   let moves = {};       // task id -> the action that moved it last, when it can still be put back
   const daily = window.LifeOSDaily;
@@ -79,9 +80,14 @@
       if (g) ids = cfg.groups[g].slice();
     }
     // Others named in the text: "with Dad", "+ Pooks".
-    for (const p of cfg.people) {
-      if (ids.includes(p.id)) continue;
-      if (ids.length && p.prefixes.some((pre) => new RegExp("(with|\\+|and|&)\\s+" + pre + "(\\b|'s)", "i").test(t))) ids.push(p.id);
+    // Anyone else named in the text gets it on their card too: "with Dad", "take Kini to karate", "then Pooks to nursery",
+    // "collect the children". A job about someone's things ("Kini's PQA clothes") or a task is the doer's alone.
+    if (ids.length && !taskFor(e)) {
+      for (const g of Object.keys(cfg.groups || {})) if (new RegExp("\\b" + g + "\\b(?!')", "i").test(t)) for (const id of cfg.groups[g]) if (!ids.includes(id)) ids.push(id);
+      for (const p of cfg.people) {
+        if (ids.includes(p.id)) continue;
+        if (p.prefixes.some((pre) => new RegExp("\\b" + pre + "\\b(?!['\u2019]s)", "i").test(t))) ids.push(p.id);
+      }
     }
     if (!ids.length && e.owner) ids = [e.owner];
     // Nobody named at the front. There is no shared card: "Family: ..." goes on every person's card; anything else
@@ -297,7 +303,45 @@
       return true;
     });
   }
-  function everything() { return standsDown(events.concat(ownEvents).filter((e) => !noteKind(e))).sort(sortEv); }
+  // Away mode. A one-off entry that runs overnight (8 hours or more, across midnight), or any entry with "Away" in its
+  // description, means the people on it are not at home: their repeating home routines are left out for that stretch,
+  // and the ones that travel (spellings, coding, reading) are offered as things that can still be done.
+  const isAway = (e) => !e.allDay && !taskFor(e) && ((!e.recurring && e.end - e.start >= 8 * 3600000 && !sameDay(e.start, new Date(e.end.getTime() - 1))) || /(^|\n)\s*away\b/i.test(String(e.description || "")));
+  const AWAY_IDEAS = cfg.awayIdeas || [
+    [/spelling/i, "Spellings in the car"], [/cod(e|ing)/i, "Take the laptop for coding"], [/reading book/i, "Pack the school reading book"],
+    [/karate practice/i, "Karate practice: ten minutes wherever you are"], [/weekly review/i, "Weekly review on the drive home"], [/story/i, "Pack a story book for bedtime"]];
+  function awayNow(all) { return all.filter(isAway); }
+  function awayFilter(all) {
+    const trips = awayNow(all);
+    if (!trips.length) return all;
+    return all.filter((e) => {
+      if (!e.recurring || e.allDay || taskFor(e) || isAway(e)) return true;
+      const ids = peopleFor(e);
+      return !trips.some((t) => e.start < t.end && e.end > t.start && ids.every((id) => peopleFor(t).includes(id)));
+    });
+  }
+  // What can still be done while away, from the routines that were left out (today's and the rest of the trip's).
+  function awayCard() {
+    const today = events.concat(ownEvents), trips = awayNow(today);
+    if (!trips.length) return null;
+    const pool = today.concat(tripEvents), seen = new Set(), ideas = [];
+    for (const e of pool) {
+      if (!e.recurring || e.allDay) continue;
+      const t = trips.find((x) => e.start < x.end && e.end > x.start && peopleFor(e).every((id) => peopleFor(x).includes(id)));
+      if (!t) continue;
+      const idea = AWAY_IDEAS.find((i) => i[0].test(e.title));
+      if (!idea || seen.has(idea[1])) continue;
+      seen.add(idea[1]);
+      ideas.push({ text: idea[1], day: sameDay(e.start, viewDate) ? "" : fmtShort(e.start), ids: peopleFor(e) });
+    }
+    const el = document.createElement("section");
+    el.className = "card away-card open";
+    const last = trips.reduce((a, b) => (b.end > a.end ? b : a));
+    el.innerHTML = '<div class="away-head"><span class="icon" aria-hidden="true">🧳</span><span><span class="name">Away: ' + esc(parse(last).what) + '</span><span class="summary">Home routines are left out until ' + esc(fmtShort(last.end) + " " + fmtTime(last.end)) + ".</span></span></div>" +
+      (ideas.length ? '<p class="away-label">Can still be done</p><ul>' + ideas.map((i) => '<li class="ev"><span class="time">' + esc(i.day || "Today") + '</span><span class="what"><span class="title">' + esc(i.text) + "</span>" + avatars(i.ids) + "</span></li>").join("") + "</ul>" : "");
+    return el;
+  }
+  function everything() { return awayFilter(standsDown(events.concat(ownEvents).filter((e) => !noteKind(e)))).sort(sortEv); }
   function dayNotes() {
     const out = [];
     for (const n of NOTES) {
@@ -336,6 +380,8 @@
     if (tc) $.board.appendChild(tc);
     const notes = dayNotes();
     if (notes) $.board.appendChild(notes);
+    const away = awayCard();
+    if (away) $.board.appendChild(away);
 
     if (view === "me") {
       const me = meId(), list = mineOnly();
@@ -460,6 +506,10 @@
       const [fam, own, tk] = await Promise.all([data.eventsForDay(viewDate), data.peopleEventsForDay(viewDate),
         daily && data.mode() === "google" || window.__lifeosTestTasks ? daily.list().then((r) => r.tasks || []).catch(() => tasks) : Promise.resolve([])]);
       events = fam; ownEvents = own; tasks = tk;
+      // Away overnight: read the rest of the trip's days too (up to three), so what to pack shows before leaving.
+      tripEvents = [];
+      const trip = fam.concat(own).filter(isAway).reduce((a, b) => (!a || b.end > a.end ? b : a), null);
+      if (trip) { try { for (let i = 1; i <= 3; i++) { const d = new Date(startOfDay(viewDate).getTime() + i * 86400000); if (d >= trip.end) break; tripEvents = tripEvents.concat(await data.eventsForDay(d)); } } catch (e) { tripEvents = []; } }
       // Which of the moved tasks can be put back (the newest move of each that has not been undone).
       if (window.LifeOSActivity && tasks.some((t) => t.status === "open" && t.moves)) {
         try { const acts = (await window.LifeOSActivity.list()).actions || []; moves = {}; for (const a of acts) { const id = a.details && a.details.task_id; if (id && a.can_undo && /^Moved/.test(a.summary) && !moves[id]) moves[id] = a.id; } } catch (e) { moves = {}; }

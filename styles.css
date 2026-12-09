@@ -340,3 +340,11 @@ body.tv .ev, body.tv .ev.task { grid-template-columns: 1fr; }
 .highlights .chip-more { flex-basis: 100%; color: var(--ink-2); font-size: var(--fs-caption); line-height: 1.4; }
 .highlights + ul .ev:first-child { border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); }
 body.tv .highlights { padding-top: var(--space-2); }
+
+/* Away mode: one card above the people, saying home routines are left out and what can still be done. */
+.away-card { background: color-mix(in srgb, var(--ink) 5%, transparent); padding-top: var(--space-3); padding-bottom: var(--space-2); }
+.away-head { display: flex; gap: var(--space-3); align-items: center; }
+.away-head .icon { font-size: 1.6rem; }
+.away-head .name { display: block; font-weight: 650; color: var(--ink); }
+.away-head .summary { display: block; color: var(--ink-2); font-size: var(--fs-caption); }
+.away-label { margin: var(--space-3) 0 0; color: var(--ink-2); font-size: var(--fs-caption); }

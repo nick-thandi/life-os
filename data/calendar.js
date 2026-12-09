@@ -156,6 +156,7 @@
           allDay,
           location: e.location || "",
           description: e.description || "",
+          recurring: !!e.recurringEventId,
         };
       });
   }
