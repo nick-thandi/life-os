@@ -27,6 +27,22 @@
         return r;
       } catch (e) { thread.pop(); throw e; }
     },
+    // A photo of a letter or timetable -> plain lines of dated things, to check and send like anything typed.
+    async readPhoto(file) {
+      const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("That file could not be opened as a photo.")); i.src = URL.createObjectURL(file); });
+      const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      const data = c.toDataURL("image/jpeg", 0.82).split(",")[1];
+      const data2 = window.LifeOSData, token = data2.accessToken();
+      if (!token) throw new Error("not signed in");
+      const res = await fetch(cfg.brainUrl + "/photo", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ image: { media_type: "image/jpeg", data } }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || ("Life OS said " + res.status));
+      return j;
+    },
     proposals: () => call("GET"),
     decide: (id, approve) => call("POST", { decide: { id, approve } }),
   };

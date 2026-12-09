@@ -236,7 +236,7 @@
   async function sendToLifeOS(text) {
     text = (text === undefined ? $.input.value : text).trim();
     if (!text || busy || !ask) return;
-    $.input.value = "";
+    $.input.value = ""; $.input.rows = 2;
     busy = true; if ($.send) $.send.disabled = true;
     // Show the message at once, with "Working on it".
     const pending = ask.send(text);
@@ -354,10 +354,36 @@
     $.waiting.insertBefore(sec, $.waiting.firstChild);
   }
 
+  // ---- photo: a letter or timetable becomes lines in the box, to check and send like anything typed ----
+  const photoBtn = el("photo"), photoFile = el("photo-file");
+  if (photoBtn && photoFile && ask.readPhoto) {
+    photoBtn.onclick = () => photoFile.click();
+    photoFile.onchange = async () => {
+      const f = photoFile.files && photoFile.files[0];
+      photoFile.value = "";
+      if (!f) return;
+      photoBtn.disabled = true;
+      say("Reading the photo…"); render();
+      try {
+        const r = await ask.readPhoto(f);
+        if (!r.count) say("No dates found in that photo. Try a closer photo, or type it.");
+        else {
+          $.input.value = ($.input.value.trim() ? $.input.value.trim() + "\n" : "") + r.text;
+          $.input.rows = Math.min(10, r.count + 2);
+          $.input.focus();
+          say("Found " + r.count + (r.count === 1 ? " date" : " dates") + ". Check the list, change anything, then Send.");
+        }
+      } catch (e) { say(String(e.message || e)); }
+      photoBtn.disabled = false;
+      render();
+    };
+  } else if (photoBtn) photoBtn.hidden = true;
+
   // ---- voice ----
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) {
     $.mic.hidden = true;
+    $.form.classList.add("no-mic");
   } else {
     let rec = null;
     $.mic.onclick = () => {

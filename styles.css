@@ -348,3 +348,8 @@ body.tv .highlights { padding-top: var(--space-2); }
 .away-head .name { display: block; font-weight: 650; color: var(--ink); }
 .away-head .summary { display: block; color: var(--ink-2); font-size: var(--fs-caption); }
 .away-label { margin: var(--space-3) 0 0; color: var(--ink-2); font-size: var(--fs-caption); }
+
+/* In-tray input: camera, microphone, Send. */
+.add { grid-template-columns: var(--tap) var(--tap) 1fr; }
+.add.no-mic { grid-template-columns: var(--tap) 1fr; }
+.add button:disabled { opacity: 0.5; }
