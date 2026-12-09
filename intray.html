@@ -2,15 +2,15 @@
 <html lang="en-GB">
 <head>
   <meta charset="utf-8">
-  <script id="lifeos-version">window.LIFE_OS_V="20261209220844";fetch("version.txt?"+Date.now(),{cache:"no-store"}).then(function(r){return r.ok?r.text():""}).then(function(v){v=v.trim();if(v&&v!==window.LIFE_OS_V&&location.search.indexOf("v="+v)<0)location.replace(location.pathname+"?v="+v+location.hash)}).catch(function(){})</script>
+  <script id="lifeos-version">window.LIFE_OS_V="20261209221728";fetch("version.txt?"+Date.now(),{cache:"no-store"}).then(function(r){return r.ok?r.text():""}).then(function(v){v=v.trim();if(v&&v!==window.LIFE_OS_V&&location.search.indexOf("v="+v)<0)location.replace(location.pathname+"?v="+v+location.hash)}).catch(function(){})</script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
   <title>Life OS · In-tray</title>
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/apple-180.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=20261209220844">
-  <script src="theme.js?v=20261209220844"></script>
+  <link rel="stylesheet" href="styles.css?v=20261209221728">
+  <script src="theme.js?v=20261209221728"></script>
 </head>
 <body>
   <header class="top">
@@ -27,11 +27,9 @@
   <main id="main">
     <div class="stack" id="waiting" aria-live="polite"></div>
     <div class="stack" id="list" aria-live="polite"></div>
-    <details class="hint"><summary>How this works</summary><p><a id="guide-link" href="https://docs.google.com/presentation/d/1gpqfHcIT_o2dLK3Fv0CA59ka1GDCTKpWwcFfzvZmJfs/edit" target="_blank" rel="noopener">Open the guide</a></p><p><b>Chat is where you tell Life OS things.</b> Type it, say it or add a photo there. If it has a date it goes on the calendar with a person and a time. If it has no date it becomes a ticket here.</p><p><b>The calendar is what you follow each day.</b> This list is the queue of undated work, in priority order, waiting for a slot.</p><p><b>Clashes.</b> Life OS shows the best options with what each one costs. Anything that touches a routine, someone else's entry or your time together waits under "Waiting for you" until it is approved.</p><p>"Remind me to…" on any Google device lands here too. Ticking a ticket marks it done; nothing is deleted.</p></details>
     <div class="chat" id="chat" aria-live="polite" hidden></div>
   </main>
 
-  <a class="tell" href="assistant.html">Tell Life OS something</a>
   <form class="add" id="add-form" hidden>
     <label for="add-input" class="sr-only">Tell Life OS</label>
     <textarea id="add-input" rows="2" placeholder="e.g. Dad with the kids: swimming, Saturday 10am, 1 hour" autocomplete="off" enterkeyhint="send"></textarea>
@@ -42,12 +40,12 @@
   </form>
   <nav class="bottom-nav" aria-label="Life OS"><a href="index.html">Today</a><a class="active" href="intray.html" aria-current="page">In-tray</a><a href="assistant.html">Chat</a><a href="activity.html">More</a></nav>
 
-  <script src="config.js?v=20261209220844"></script>
-  <script src="data/calendar.js?v=20261209220844"></script>
-  <script src="data/tasks.js?v=20261209220844"></script>
-  <script src="data/feedback.js?v=20261209220844"></script>
-  <script src="data/activity.js?v=20261209220844"></script>
-  <script src="data/ask.js?v=20261209220844"></script>
-  <script src="intray.js?v=20261209220844"></script>
+  <script src="config.js?v=20261209221728"></script>
+  <script src="data/calendar.js?v=20261209221728"></script>
+  <script src="data/tasks.js?v=20261209221728"></script>
+  <script src="data/feedback.js?v=20261209221728"></script>
+  <script src="data/activity.js?v=20261209221728"></script>
+  <script src="data/ask.js?v=20261209221728"></script>
+  <script src="intray.js?v=20261209221728"></script>
 </body>
 </html>
