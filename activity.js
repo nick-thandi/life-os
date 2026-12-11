@@ -27,7 +27,7 @@
       '<div class="what"><span class="title">' + esc(x.title) + "</span>" +
       '<span class="sup">' + esc([KIND[a.kind] || a.kind, fmt(a.created_at)].join(" · ")) + "</span>" +
       (why ? '<span class="sup">' + esc(why) + "</span>" : "") + "</div>" +
-      '<div class="btns">' + (a.can_approve ? '<button class="approve">Approve</button>' : "") + (a.can_dismiss ? '<button class="dismiss">' + (a.can_approve ? "Reject" : "Dismiss") + "</button>" : "") + (a.can_undo ? '<button class="undo">' + (/^Moved/.test(a.summary) ? "Put it back" : "Undo") + "</button>" : "") + "</div>";
+      '<div class="btns">' + (a.can_approve ? '<button class="approve">Approve</button>' : "") + (a.can_dismiss ? '<button class="dismiss">' + (a.can_approve ? "Reject" : "Dismiss") + "</button>" : "") + (a.can_undo ? '<button class="undo">' + "Undo" + "</button>" : "") + "</div>";
     const b1 = li.querySelector(".undo"), b2 = li.querySelector(".approve");
     if (b1) b1.onclick = async () => { b1.disabled = true; try { await act.undo(a.id); await load(); } catch (e) { $.status.textContent = e.message; b1.disabled = false; } };
     const b3 = li.querySelector(".dismiss");
@@ -36,6 +36,19 @@
     return li;
   }
   let showAll = false;
+  // Long, rarely needed cards start folded on a phone and open on a wider screen; a tap flips one for this visit.
+  const PHONE = window.matchMedia("(max-width: 719px)"), foldState = {};
+  function foldable(sec, key, count) {
+    const open = key in foldState ? foldState[key] : !PHONE.matches;
+    const old = sec.querySelector(".card-head"), name = old.querySelector(".name").textContent;
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "card-head sec-toggle"; btn.setAttribute("aria-expanded", String(open));
+    btn.innerHTML = '<span class="head-text"><span class="name">' + esc(name) + '</span></span><span class="count">' + (count == null ? "" : count) + '</span><span class="chev" aria-hidden="true"></span>';
+    btn.onclick = () => { foldState[key] = !sec.classList.contains("unfolded"); sec.classList.toggle("unfolded", foldState[key]); sec.classList.toggle("shut", !foldState[key]); btn.setAttribute("aria-expanded", String(foldState[key])); };
+    old.replaceWith(btn);
+    sec.classList.add(open ? "unfolded" : "shut");
+    return sec;
+  }
   function section(title, tone, list) {
     const sec = document.createElement("section");
     sec.className = "card tone-" + tone;
@@ -68,6 +81,7 @@
         sec.appendChild(more);
       }
       sec.classList.add("history");
+      foldable(sec, "history", history.length);
       $.list.appendChild(sec);
     }
   }
@@ -109,6 +123,7 @@
     const rules = card("Rules Life OS follows", ""); rules.sec.classList.add("fb");
     f.house_rules.forEach((r) => rules.ul.appendChild(line(r, "House rule")));
     if (!f.house_rules.length) rules.ul.appendChild(line("No rules yet", ""));
+    foldable(rules.sec, "rules", f.house_rules.length);
     $.list.appendChild(rules.sec);
     try {
       const token = data.accessToken();
@@ -125,6 +140,7 @@
     if ((f.drops || []).length) {
       const dc = card("Dropped, and why", "sort"); dc.sec.classList.add("fb");
       f.drops.forEach((x) => dc.ul.appendChild(line(x.title, (x.reason || "No reason given") + " · " + fmt(x.at))));
+      foldable(dc.sec, "drops", f.drops.length);
       $.list.appendChild(dc.sec);
     }
     if (f.muted.length) {
