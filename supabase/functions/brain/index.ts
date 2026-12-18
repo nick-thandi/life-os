@@ -236,7 +236,7 @@ let isKnownSender = (_address: string) => true;
 
 async function decideMail(captures: Capture[], ctx: { now: string; account: Account; extra?: string }, model: string) {
   const system = `You triage a family's email for Life OS, a Getting Things Done system. For each email (sender, subject, snippet only; you cannot read the body) decide:
-- "task": something a parent must do or get ready that has a date: bring, pack or wear something for a dated school or nursery day; pay, return or reply to something by a stated date. The calendar is what the family follows each day, so dated work goes there, not in the in-tray. Give a short imperative title, owner ("mum" for getting the children's things ready for school or nursery, because Dad does the school runs; otherwise the parent this mailbox belongs to), minutes, due (UK local, YYYY-MM-DDTHH:MM of the event or deadline, or YYYY-MM-DD if no time is given) and start_hint (UK local YYYY-MM-DDTHH:MM to do it: getting things ready goes on the evening before at 19:30; a payment or form goes at 12:30 on a weekday at least two days before the deadline when there is room; never the deadline moment itself).
+- "task": something a parent must do or get ready that has a date: bring, pack or wear something for a dated school or nursery day; pay, return, collect or reply to something by a stated date (an order to collect by a cut-off today is a task due today). The calendar is what the family follows each day, so dated work goes there, not in the in-tray. Give a short imperative title, owner ("mum" for getting the children's things ready for school or nursery, because Dad does the school runs; otherwise the parent this mailbox belongs to), minutes, due (UK local, YYYY-MM-DDTHH:MM of the event or deadline, or YYYY-MM-DD if no time is given) and start_hint (UK local YYYY-MM-DDTHH:MM to do it: something due today goes as soon as possible; getting things ready goes on the evening before at 19:30; a payment or form goes at 12:30 on a weekday at least two days before the deadline when there is room; never the deadline moment itself).
 - "ticket": something a parent must do or decide that has no date: a bill or renewal to act on, a form to return, a payment that failed, a school or nursery request, an appointment to book or confirm, a complaint or claim needing a reply, an order or parcel waiting to be collected (click and collect, parcel shop, locker), a missed delivery to rearrange, a bank account switch or application waiting on the person. Give a short imperative title, priority (urgent if a deadline is within 7 days or money is at risk; high if within a month; else medium), tag (home money health family career growth fun), minutes if obvious.
 - "check": a dated thing to know about or attend, with no work to do beforehand: a term date, an event announced for a future date, a renewal date. Give check_date (YYYY-MM-DD), check_time (HH:MM, only if a clock time is stated) and check_minutes, and a title that starts with who it is for and a colon ("Kini: Rocksteady concert", "Mum and Dad: parents' evening", "Family: school closed"), or "Renewal check: ..." for renewals. If it also needs something prepared, use "task" for the preparation in a separate decision only when the email is clearly about the preparation; otherwise choose the one that matters most.
 - "ignore": newsletters, marketing, receipts for routine purchases, delivery progress updates that need nothing done (ordered, dispatched, out for delivery, delivered), social notifications, security alerts the person has already seen, anything political or adult. When unsure, ignore; a missed email costs less than noise.
@@ -275,15 +275,26 @@ async function applyMail(sb: SupabaseClient, token: string, account: Account, ca
   if (d.action === "ignore") { await sb.from("captures").update({ outcome: d }).eq("id", cap.id); return; } // not logged: too noisy
   const fromRaw = String(cap.payload?.from || "");
   const unknown = !isKnownSender(((fromRaw.match(/<([^>]+)>/) || [, fromRaw])[1] || "").toLowerCase().trim());
-  // Only senders we recognise may put anything straight on the calendar; the rest stay tickets with a warning.
+  // A sender we do not recognise is only a warning: the flow is the same, and the entry carries a warning sign.
+  // (Wording aimed at an automated reader, d.flagged, still keeps an email off the calendar.)
+  const warnMark = unknown ? " ⚠️" : "";
+  const warnLine = unknown ? "⚠️ Sender not recognised. Check it is real before acting, and never pay from a link in the email.\n" : "";
   const brief = d.summary ? d.summary + "\n" : "";
   const sent = sentLine(cap, account);
   const alarm = d.flagged ? "⚠️ This email contains wording aimed at an automated assistant, or asks for information to be sent somewhere. Life OS did not act on it. Treat it with care.\n" : "";
-  if ((d.action === "task" || d.action === "check") && (unknown || autonomy === "suggest" || d.flagged)) d = { ...d, action: "ticket", title: `${d.title || cap.payload?.subject}${d.due || d.check_date ? " (" + String(d.due || d.check_date).replace("T", " ") + ")" : ""}` };
+  if ((d.action === "task" || d.action === "check") && (autonomy === "suggest" || d.flagged)) d = { ...d, action: "ticket", title: `${d.title || cap.payload?.subject}${d.due || d.check_date ? " (" + String(d.due || d.check_date).replace("T", " ") + ")" : ""}` };
   if (d.action === "task") {
-    const title = d.title || cap.payload?.subject || "Email needs action";
-    const r = await placeTask({ title, owner: ownerOf(d.owner, account), minutes: d.minutes, due: d.due, start_hint: d.start_hint, source: "email", link: mailLink, note: `${brief}From email: ${cap.payload?.from} · ${cap.payload?.subject}\n${sent}` });
+    const title = (d.title || cap.payload?.subject || "Email needs action") + warnMark;
+    const r = await placeTask({ title, owner: ownerOf(d.owner, account), minutes: d.minutes, due: d.due, start_hint: d.start_hint, source: "email", link: mailLink, note: `${warnLine}${brief}From email: ${cap.payload?.from} · ${cap.payload?.subject}\n${sent}` });
     await sb.from("captures").update({ outcome: { ...d, placed: r.placed, said: r.said || null } }).eq("id", cap.id);
+    // Due today: say so on the phone straight away rather than waiting for the evening message.
+    try {
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
+      if (r.placed && String(d.due || "").slice(0, 10) === today) {
+        const { data: who } = await sb.from("accounts").select("id").eq("label", r.owner || ownerOf(d.owner, account)).eq("active", true).maybeSingle();
+        await sb.from("push_queue").insert({ account_id: who?.id || account.id, title: "Due today", body: `${title}. On your Today${r.said ? " at " + r.said : ""}.`.slice(0, 200), url: "https://nick-thandi.github.io/life-os/" });
+      }
+    } catch (_) { /* the job is on the calendar either way */ }
     return; // the daily function logs what it put on the calendar (with Undo), or that it found no time
   }
   if (d.action === "ticket") {
@@ -298,8 +309,8 @@ async function applyMail(sb: SupabaseClient, token: string, account: Account, ca
     return;
   }
   if (d.action === "check" && d.check_date) {
-    const title = d.title || `Check: ${cap.payload?.subject}`;
-    const body: any = { summary: title, description: `${brief}From email: ${cap.payload?.from}\n${cap.payload?.subject}\n${sent}\n${mailLink}\n(Created by Life OS)`, start: { date: d.check_date }, end: { date: d.check_date }, transparency: "transparent" };
+    const title = (d.title || `Check: ${cap.payload?.subject}`) + warnMark;
+    const body: any = { summary: title, description: `${warnLine}${brief}From email: ${cap.payload?.from}\n${cap.payload?.subject}\n${sent}\n${mailLink}\n(Created by Life OS)`, start: { date: d.check_date }, end: { date: d.check_date }, transparency: "transparent" };
     // end date for all-day events is exclusive
     const endD = new Date(d.check_date + "T00:00:00Z"); endD.setUTCDate(endD.getUTCDate() + 1); body.end = { date: endD.toISOString().slice(0, 10) };
     if (/^\d{2}:\d{2}$/.test(d.check_time || "")) {
