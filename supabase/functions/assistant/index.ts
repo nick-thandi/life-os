@@ -268,10 +268,10 @@ Deno.serve(async (req) => {
   }
 
   // ---- the conversation ----
-  const ceiling = Number(settings.monthly_token_ceiling || 2000000);
-  const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
-  const { data: monthRuns } = await sb.from("runs").select("input_tokens,output_tokens").gte("started_at", monthStart.toISOString());
-  if ((monthRuns || []).reduce((n: number, r: any) => n + (r.input_tokens || 0) + (r.output_tokens || 0), 0) >= ceiling) return json(req, { error: "Life OS has used its monthly allowance. Ask Nick." }, 429);
+  // The monthly allowance is money, worked out in the database from every call this month at each model's price.
+  // When it is used up the chat stops until next month; the cheap background work (email, messages) carries on.
+  const cap = Number(settings.monthly_cap_usd || 0);
+  if (cap > 0) { const { data: spent } = await sb.rpc("month_spend_usd"); if (Number(spent) >= cap) return json(req, { error: "Life OS has used this month's chat allowance. It starts again on the 1st. Ask Nick if it is needed sooner." }, 429); }
   const history = (Array.isArray(body.messages) ? body.messages : []).filter((m: any) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim()).slice(-8).map((m: any) => ({ role: m.role, content: String(m.content).slice(0, 6000) }));
   while (history.length && history[0].role !== "user") history.shift(); // a conversation is sent from one of the person's own messages
   if (!history.length || history[history.length - 1].role !== "user") return json(req, { error: "Say something first" }, 400);
@@ -412,6 +412,7 @@ Deno.serve(async (req) => {
       }
       return res.join("\n") || "Nothing to file.";
     }
+    if (name === "needs_deeper_thought") return "Carry on yourself: handing over is only possible as the very first step.";
     return "Unknown tool.";
   }
 
@@ -438,10 +439,21 @@ If a date or time is missing or ambiguous, ask one short question. Before adding
   const sys = (wrapUp: boolean) => [{ type: "text", text: system, ...KEEP }, { type: "text", text: `You are talking to ${who}. Now: ${now} (${tz}).${wrapUp ? "\nTime is nearly up: do not use any tools now. In two or three lines say what has been done, what has not, and the one thing you need from the person next." : ""}` }];
   const messages: any[] = history.slice();
   let kept: any = null; // the latest tool result, marked so the conversation so far is also kept between steps
-  // The best model first; if it cannot answer (not available on this key, over its limit, overloaded, or it declines),
-  // the next best is tried, in order. Which one answered is recorded with the usage.
-  const chain = [...new Set([settings.assistant_model || "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", settings.model || "claude-haiku-5-5"].map(String))];
+  // Which model answers. Everyday messages go to Opus; a request that needs careful weighing goes to Fable: one that
+  // reads like a clash, a fit-it-in, a change of routine, a question of what to do, or a long message, and any message
+  // where Opus itself says it needs deeper thought (the extra tool below, offered to Opus only). If a model cannot
+  // answer (not available on this key, over its limit, overloaded, or it declines) the next one down is tried; nothing
+  // below Sonnet is used. Which one answered is recorded with the usage.
+  const TOP = String(settings.assistant_model || "claude-fable-5-2"), BASE = String(settings.assistant_base_model || "claude-opus-5-5");
+  const last = String(history[history.length - 1].content);
+  const HARD_ASK = /\b(clash|overlap|fit|squeeze|free time|find (a |some )?time|when (can|could|should|is best)|rearrange|reschedule|re-?plan|swap|instead|options?|plan|routine|every (week|day|morning|evening|mon|tue|wed|thu|fri|sat|sun)|from (now|next|january|february|march|april|may|june|july|august|september|october|november|december)|priorit|trade|why|should (i|we)|what if|too much|busy|best way|sort out)/i;
+  const before = String(history.filter((m: any) => m.role === "user").slice(-2, -1)[0]?.content || "");
+  // A short reply ("yes", "the second one") belongs to the request before it, so it stays with the same model.
+  const complex = HARD_ASK.test(last) || last.length > 220 || /^From a photo/i.test(last) || (last.length < 40 && history.length > 1 && (HARD_ASK.test(before) || before.length > 220));
+  const chain = [...new Set(complex ? [TOP, BASE, "claude-sonnet-5-5"] : [BASE, "claude-sonnet-5-5"])];
   let model = chain.shift()!;
+  let raised = complex; // true once the top model has been asked, so it is only ever asked once
+  const DEEPER = { name: "needs_deeper_thought", description: "Call this first, on its own, before any other tool, when the request needs careful weighing: several things to balance, a clash to resolve, a change to the weekly routine, a judgement about what is best, or anything you are not sure you would get right. A stronger model then takes over the whole request. Do not call it for a plain add, a simple question about the calendar, or a ticket.", input_schema: { type: "object", properties: { reason: { type: "string" } }, required: [] } };
   let effort: Record<string, unknown> = { output_config: { effort: String(settings.assistant_effort || "high") } };
   let usageIn = 0, usageOut = 0, cached = 0, reply = "";
   const count = (u: any) => { usageIn += (u?.input_tokens || 0) + (u?.cache_creation_input_tokens || 0) + (u?.cache_read_input_tokens || 0); usageOut += u?.output_tokens || 0; cached += u?.cache_read_input_tokens || 0; };
@@ -456,7 +468,7 @@ If a date or time is missing or ambiguous, ask one short question. Before adding
     if (left < 4000) { await sb.from("runs").insert({ started_at: started, finished_at: new Date().toISOString(), captures_seen: 0, actions_taken: did.length, model_calls: 1, input_tokens: usageIn, output_tokens: usageOut, error: "assistant: time limit", model, cached_tokens: cached }); return late(); }
     const wrapUp = Date.now() - begun > SOFT || round === 5;
     let res: Response;
-    try { res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(left), headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY")!, "anthropic-version": "2023-06-01", "Content-Type": "application/json" }, body: JSON.stringify({ model, ...effort, max_tokens: wrapUp ? 2500 : 8000, system: sys(wrapUp), tools, ...(wrapUp ? { tool_choice: { type: "none" } } : {}), messages }) }); }
+    try { res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(left), headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY")!, "anthropic-version": "2023-06-01", "Content-Type": "application/json" }, body: JSON.stringify({ model, ...effort, max_tokens: wrapUp ? 2500 : 8000, system: sys(wrapUp), tools: !complex && model === BASE ? [DEEPER, ...tools] : tools, ...(wrapUp ? { tool_choice: { type: "none" } } : {}), messages }) }); }
     catch (_) { await sb.from("runs").insert({ started_at: started, finished_at: new Date().toISOString(), captures_seen: 0, actions_taken: did.length, model_calls: 1, input_tokens: usageIn, output_tokens: usageOut, error: "assistant: time limit", model, cached_tokens: cached }); return late(); }
     const j = await res.json();
     // A request the service says is malformed is tried once more without the effort setting, on the same model.
@@ -469,6 +481,8 @@ If a date or time is missing or ambiguous, ask one short question. Before adding
     const text = (j.content || []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n").trim();
     if (text) reply = text;
     const calls = (j.content || []).filter((c: any) => c.type === "tool_use");
+    // Opus asked for deeper thought: the top model takes the request from the start (nothing has been done yet).
+    if (!raised && round === 0 && calls.some((c: any) => c.name === DEEPER.name)) { raised = true; chain.unshift(model); model = TOP; reply = ""; round--; continue; }
     if (j.stop_reason !== "tool_use" || !calls.length) break;
     messages.push({ role: "assistant", content: j.content });
     const results: any[] = [];

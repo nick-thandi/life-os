@@ -1,0 +1,5 @@
+-- Applied 19 Dec 2026 (see the working log, part 2): public.month_spend_usd() prices every call this month by its
+-- model (Fable 8/40, Opus 4/20, Sonnet 2/10, otherwise Haiku 0.10/0.50 US dollars per million tokens in/out; cached
+-- re-reads 0.20, 0.20, 0.10, 0.01), and public.spend_check() (schedule life-os-spend, hourly at :11) tells Dad once
+-- at 80% and once at 100% of settings.monthly_cap_usd. The chat refuses new messages once the cap is reached.
+-- The full SQL is in the Supabase migration history under the name month_spend_cap.
