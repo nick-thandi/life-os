@@ -22,7 +22,7 @@
     if (!thread.length) {
       const intro = document.createElement("div");
       intro.className = "state";
-      intro.innerHTML = "<h3>Say it how you'd say it</h3><p>Who, what, when, how long. With a day it goes on the calendar; without one it becomes a ticket in your In-tray. You can paste a whole list, or tap the camera to add the dates from a letter. It tells you about clashes and asks before it changes anything.</p>";
+      intro.innerHTML = "<h3>Say it how you'd say it</h3><p>Who, what, when, how long. With a day it goes on the calendar; without one it becomes a ticket in your In-tray. You can paste a whole list, or tap the camera to add the dates from a letter or a screenshot of a message. It tells you about clashes and asks before it changes anything.</p>";
       const row = document.createElement("div"); row.className = "starters";
       STARTERS.forEach((t) => { const b = document.createElement("button"); b.type = "button"; b.textContent = t; b.onclick = () => { $.input.value = t; $.input.focus(); }; row.appendChild(b); });
       intro.appendChild(row);
@@ -57,19 +57,41 @@
 
   // A photo of a letter or timetable becomes lines in the box, to check and send like anything typed.
   $.photo.onclick = () => $.photoFile.click();
-  $.photoFile.onchange = async () => {
-    const f = $.photoFile.files && $.photoFile.files[0];
-    $.photoFile.value = "";
-    if (!f) return;
+  async function readPhoto(f) {
     $.photo.disabled = true; note = "Reading the photo…"; render();
     try {
       const r = await ask.readPhoto(f);
       if (!r.count) note = "No dates found in that photo. Try a closer photo, or type it.";
       else { $.input.value = ($.input.value.trim() ? $.input.value.trim() + "\n" : "") + r.text; $.input.rows = Math.min(10, r.count + 2); $.input.focus(); note = "Found " + r.count + (r.count === 1 ? " date" : " dates") + ". Check the list, change anything, then Send."; }
-    } catch (e) { note = String(e.message || e); }
+    } catch (e) { note = String(e.message || e).includes("not signed in") ? "Sign in first, then share the photo again." : String(e.message || e); }
     $.photo.disabled = false; render();
+  }
+  $.photoFile.onchange = () => {
+    const f = $.photoFile.files && $.photoFile.files[0];
+    $.photoFile.value = "";
+    if (f) readPhoto(f);
   };
 
+  // Shared to Life OS from another app (Android's Share menu): the service worker left it on this phone for us.
+  // A text or WhatsApp message lands in the box to check and send; a screenshot is read like any photo.
+  async function takeShared() {
+    if (!("caches" in window)) return;
+    let text = "", image = null;
+    try {
+      const box = await caches.open("lifeos-shared"), t = await box.match("shared-text"), i = await box.match("shared-image");
+      if (t) text = (await t.text()).trim();
+      if (i) image = await i.blob();
+      await box.delete("shared-text"); await box.delete("shared-image");
+    } catch (e) { return; }
+    if (text) {
+      text = text.replace(/\n{3,}/g, "\n\n").slice(0, 1500);
+      $.input.value = "From a message I was sent. Add this:\n" + text;
+      $.input.rows = Math.min(10, text.split("\n").length + 3);
+      note = "Shared from another app. Nothing is added until you press Send. Say who it is for if the message does not.";
+      render();
+    }
+    if (image) await readPhoto(image);
+  }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { $.mic.hidden = true; $.form.classList.add("no-mic"); }
   else {
@@ -97,6 +119,8 @@
     if (about || say) history.replaceState(null, "", location.pathname);
     const line = say || (about ? "About " + about + ": " : "");
     if (line) { $.input.value = line.slice(0, 500); $.input.focus(); $.input.setSelectionRange($.input.value.length, $.input.value.length); note = "Finish the line and press Send. For example: move it to Saturday morning, or what are my options?"; render(); }
-    window.addEventListener("lifeos:resume", () => { if (!busy) render(); });
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+    await takeShared();
+    window.addEventListener("lifeos:resume", () => { if (!busy) { render(); takeShared(); } });
   })();
 })();
