@@ -1,0 +1,10 @@
+-- Applied 20 Dec 2026 as three migrations: notify_added_from_email_and_proposal_dedupe, proposal_dedupe_no_carry,
+-- proposals_kind_allows_series. The full SQL is in the Supabase migration history under those names. In short:
+-- 1. Trigger actions_notify_added_from_email (function notify_added_from_email): when the brain or the Outlook sweep logs
+--    a calendar entry (kind event_created with action 'check' or 'event', or a job placed from an email that is not due
+--    today), an "Added from email" notification is queued in push_queue for the mailbox owner, or for both parents when
+--    the entry is logged against the family account. Entries made in Chat (source 'assistant') and tickets send nothing.
+--    A failure inside the trigger never stops the entry being logged.
+-- 2. Trigger proposals_no_duplicates: when the same person raises an identical request (same kind and summary) while the
+--    first is still open, the older one is closed (status 'rejected') and logged; approvals are not carried over.
+-- 3. proposals_kind_check now allows 'series' as well as 'move' and 'add'.
